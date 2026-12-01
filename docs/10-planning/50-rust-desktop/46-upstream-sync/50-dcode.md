@@ -91,6 +91,8 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 
 ### S5.4 AI orchestrator: a lead delegating to parallel workers (termd)
 - **Status:** done. Core `b0202d0` (the round loop, delegate contract and parallel workers on the provider runtime), DCode `fc57fbe` (`/ai/run` answers the orchestrator, the panel posts to `/v1/orchestrate`). Live runs stop at the Claude CLI's expired OAuth session.
+- **Cancel (2026-12-01):** the SSE response owns a `CancellationToken` (`CancelOnDrop` in `api.rs`); dropping the stream — the panel's `AbortController` on Stop — cancels the lead turn, every running worker and the round loop. `run_claude` forwards it to the session's per-turn cancel so the CLI child dies; provider-pool turns stop awaiting and are reported `task_done ok=false`. Test: `cancelling_kills_the_workers_and_the_round_loop`.
+- **Test location note:** the orchestrator lives in `crates/dlabs-agent/src/orchestrator.rs` (not `crates/dlabs-pty`), so its tests are the module's unit tests: `cargo test -p dlabs-agent orchestrator::`.
 - **Upstream:** a50f7eb: `daemon/dcode/orchestrator.go` (new), `orchestrator_test.go`, and `runAgent` dispatch on `engine=="orchestrator"`.
 - **Rust target:** `crates/dlabs-pty/src/orchestrator.rs` (new), called from `agent.rs`.
 - **Change:**

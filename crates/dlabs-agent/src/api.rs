@@ -20,7 +20,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::ReceiverStream;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use tokio_stream::{Stream, StreamExt};
+use tokio_util::sync::CancellationToken;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -563,6 +566,26 @@ impl OrchestrateMember {
     }
 }
 
+/// Owns the orchestration's cancellation token: dropping the SSE stream (the client left) stops every turn.
+struct CancelOnDrop<S> {
+    inner: S,
+    cancel: CancellationToken,
+}
+
+impl<S: Stream + Unpin> Stream for CancelOnDrop<S> {
+    type Item = S::Item;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.inner).poll_next(cx)
+    }
+}
+
+impl<S> Drop for CancelOnDrop<S> {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
 async fn orchestrate(
     State(state): State<AppState>,
     Json(body): Json<OrchestrateRequest>,
@@ -586,8 +609,10 @@ async fn orchestrate(
         lead: body.lead.into_member(),
         workers: body.workers.into_iter().map(OrchestrateMember::into_member).collect(),
         session: body.session,
+        cancel: CancellationToken::new(),
     };
 
+    let cancel = request.cancel.clone();
     let (tx, rx) = tokio::sync::mpsc::channel::<crate::types::AgentEvent>(64);
     tokio::spawn(async move {
         let sink = tx.clone();
@@ -604,7 +629,7 @@ async fn orchestrate(
         let _ = tx.send(crate::types::AgentEvent::Done { stop_reason: None, cancelled: false }).await;
     });
 
-    let stream = ReceiverStream::new(rx).map(|event| {
+    let stream = CancelOnDrop { inner: ReceiverStream::new(rx), cancel }.map(|event| {
         let json_str = serde_json::to_string(&event).unwrap_or_default();
         let event_name = match &event {
             crate::types::AgentEvent::TextDelta { .. } => "text_delta",

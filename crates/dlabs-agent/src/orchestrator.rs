@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use tokio_util::sync::CancellationToken;
+
 use crate::provider::service::{Providers, TurnRequest};
 use crate::provider::{SessionSpec, TurnError};
 use crate::types::{AgentEvent, DelegateTask};
@@ -52,6 +54,7 @@ pub trait MemberRunner: Send + Sync {
         member: &'a Member,
         prompt: String,
         session: Option<String>,
+        cancel: CancellationToken,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<MemberOutcome, TurnError>> + Send + 'a>,
     >;
@@ -70,12 +73,13 @@ impl MemberRunner for ProviderRunner {
         member: &'a Member,
         prompt: String,
         session: Option<String>,
+        cancel: CancellationToken,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<MemberOutcome, TurnError>> + Send + 'a>,
     > {
         Box::pin(async move {
             if member.provider == "claude" {
-                return run_claude(self, member, prompt, session).await;
+                return run_claude(self, member, prompt, session, cancel).await;
             }
             let spec = SessionSpec {
                 session_key: session.clone().unwrap_or_default(),
@@ -84,9 +88,12 @@ impl MemberRunner for ProviderRunner {
                 model: Some(member.model.clone()).filter(|m| !m.is_empty()),
                 ..Default::default()
             };
-            let turn = self
-                .providers
-                .run(
+            let turn = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    return Err(TurnError::new(crate::provider::TurnCode::Cancelled, "The orchestration was cancelled."));
+                }
+                turn = self.providers.run(
                     &member.provider,
                     TurnRequest {
                         key: session.unwrap_or_default(),
@@ -95,8 +102,8 @@ impl MemberRunner for ProviderRunner {
                         ephemeral: true,
                         spec,
                     },
-                )
-                .await?;
+                ) => turn?,
+            };
             Ok(MemberOutcome {
                 text: turn.reply,
                 ok: true,
@@ -209,6 +216,8 @@ pub struct Orchestration {
     pub lead: Member,
     pub workers: Vec<Member>,
     pub session: String,
+    /// Dropping the client's stream cancels this; workers and the lead stop.
+    pub cancel: CancellationToken,
 }
 
 /// Drives lead rounds and parallel workers; `emit` receives the same events a single turn would.
@@ -226,9 +235,19 @@ pub async fn run(
     let (mut rounds, mut fixes) = (0u32, 0u32);
 
     loop {
-        let outcome = runner
-            .run(&req.lead, prompt.clone(), Some(lead_session.clone()).filter(|s| !s.is_empty()))
-            .await?;
+        let lead = runner.run(
+            &req.lead,
+            prompt.clone(),
+            Some(lead_session.clone()).filter(|s| !s.is_empty()),
+            req.cancel.clone(),
+        );
+        let outcome = tokio::select! {
+            biased;
+            _ = req.cancel.cancelled() => {
+                return Err(TurnError::new(crate::provider::TurnCode::Cancelled, "The orchestration was cancelled."));
+            }
+            outcome = lead => outcome?,
+        };
         if let Some(session) = outcome.session.clone() {
             lead_session = session;
         }
@@ -241,14 +260,14 @@ pub async fn run(
             Delegate::Invalid(reason) => {
                 if rounds >= MAX_ROUNDS {
                     prompt = "Delegation limit reached. Give the final answer now without a dcode-delegate block.".into();
-                    let _ = runner.run(&req.lead, prompt, Some(lead_session.clone())).await?;
+                    let _ = runner.run(&req.lead, prompt, Some(lead_session.clone()), req.cancel.clone()).await?;
                     return Ok(lead_session);
                 }
                 if fixes >= MAX_FIXES {
                     prompt = "The delegation block is still invalid. Give the final answer now without a \
 dcode-delegate block."
                         .into();
-                    let _ = runner.run(&req.lead, prompt, Some(lead_session.clone())).await?;
+                    let _ = runner.run(&req.lead, prompt, Some(lead_session.clone()), req.cancel.clone()).await?;
                     return Ok(lead_session);
                 }
                 fixes += 1;
@@ -320,9 +339,16 @@ async fn run_workers(
         let runner = runner.clone();
         let permit = semaphore.clone();
         let task_id = task.id.clone();
+        let cancel = req.cancel.clone();
         handles.push(tokio::spawn(async move {
-            let _permit = permit.acquire().await;
-            let outcome = runner.run(&member, prompt, None).await;
+            let outcome = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Err(TurnError::new(crate::provider::TurnCode::Cancelled, "The orchestration was cancelled.")),
+                permit = permit.acquire() => {
+                    let _permit = permit;
+                    runner.run(&member, prompt, None, cancel.clone()).await
+                }
+            };
             (index, task_id, outcome)
         }));
     }
@@ -358,6 +384,7 @@ async fn run_claude(
     member: &Member,
     prompt: String,
     session: Option<String>,
+    cancel: CancellationToken,
 ) -> Result<MemberOutcome, TurnError> {
     let config = crate::types::SessionConfig {
         session_id: session.clone().unwrap_or_default(),
@@ -371,7 +398,7 @@ async fn run_claude(
         .get_or_create(config)
         .await
         .map_err(|e| TurnError::new(crate::provider::TurnCode::Cli, e.to_string()))?;
-    let (mut events, _cancel) = {
+    let (mut events, turn_cancel) = {
         let mut guard = session_arc.lock().await;
         guard
             .send_message(&prompt)
@@ -380,7 +407,16 @@ async fn run_claude(
     };
     let mut text = String::new();
     let mut error = None;
-    while let Some(event) = events.recv().await {
+    loop {
+        let event = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                turn_cancel.cancel();
+                return Err(TurnError::new(crate::provider::TurnCode::Cancelled, "The orchestration was cancelled."));
+            }
+            event = events.recv() => event,
+        };
+        let Some(event) = event else { break };
         match event {
             AgentEvent::TextDelta { delta } => text.push_str(&delta),
             AgentEvent::Error { message } => error = Some(message),
@@ -449,6 +485,7 @@ mod tests {
             member: &'a Member,
             prompt: String,
             session: Option<String>,
+            _cancel: CancellationToken,
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<MemberOutcome, TurnError>> + Send + 'a>>
         {
             Box::pin(async move {
@@ -472,6 +509,7 @@ mod tests {
             lead: member("lead", "claude"),
             workers: vec![member("w1", "claude")],
             session: "s1".into(),
+            cancel: CancellationToken::new(),
         };
         (runner, orchestration)
     }
@@ -513,6 +551,62 @@ mod tests {
         let calls = runner.calls.lock().unwrap();
         assert_eq!(calls.len(), 2);
         assert!(calls[1].contains("Delegation error:"));
+    }
+
+    /// The lead delegates on its first turn, then every member waits for the cancel token.
+    struct CancelAfterDelegate {
+        lead_turns: Mutex<usize>,
+        worker_started: Mutex<bool>,
+    }
+
+    impl MemberRunner for CancelAfterDelegate {
+        fn run<'a>(
+            &'a self,
+            member: &'a Member,
+            _prompt: String,
+            _session: Option<String>,
+            cancel: CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<MemberOutcome, TurnError>> + Send + 'a>>
+        {
+            Box::pin(async move {
+                if member.id == "lead" {
+                    let first = {
+                        let mut turns = self.lead_turns.lock().unwrap();
+                        *turns += 1;
+                        *turns == 1
+                    };
+                    if first {
+                        return Ok(MemberOutcome {
+                            text: "```dcode-delegate\n{\"tasks\":[{\"worker\":\"w1\",\"task\":\"edit a.txt\"}]}\n```".into(),
+                            ok: true,
+                            error: String::new(),
+                            session: Some("lead-1".into()),
+                        });
+                    }
+                } else {
+                    *self.worker_started.lock().unwrap() = true;
+                }
+                cancel.cancelled().await;
+                Err(TurnError::new(crate::provider::TurnCode::Cancelled, "cancelled"))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_kills_the_workers_and_the_round_loop() {
+        let runner = Arc::new(CancelAfterDelegate { lead_turns: Mutex::new(0), worker_started: Mutex::new(false) });
+        let (_, orchestration) = request(&["unused"]);
+        let cancel = orchestration.cancel.clone();
+        let events = Mutex::new(Vec::new());
+        let task = tokio::spawn(async move { run(runner.clone(), orchestration, |e| events.lock().unwrap().push(e)).await });
+        for _ in 0..100 {
+            if task.is_finished() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        // the delegate frame scheduled a worker; cancel while it is waiting
+        cancel.cancel();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), task).await.expect("run stops").unwrap();
+        assert!(result.is_err(), "a cancelled orchestration reports an error");
     }
 
     #[tokio::test]
