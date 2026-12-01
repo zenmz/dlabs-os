@@ -302,7 +302,9 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `pnpm build`. Manual: with a project open and no file tab, the zoom controls are in the status bar and scale the Git diff.
 
 ### S5.12 Orchestrator: the lead only coordinates; failed tasks go to another worker; broken blocks do not cost rounds
-- **Status:** done with S5.4: the lead only coordinates (upstream's instructions), failed tasks are handed back with `ok="false"` and the error text, and a malformed delegate block is corrected before it costs a round.
+- **Status:** done. The lead only coordinates (upstream's instructions), failed tasks are handed back with `ok="false"` and the error text, and a malformed delegate block is corrected before it costs a round.
+  - **Round accounting fixed (2026-12-01):** the 5-round limit was only checked for malformed blocks, so well-formed delegations could loop past it; a valid block at round 5 now gets the final `Delegation limit reached` turn. A broken block gets 2 fixes of its own (was 3), and fixes never consume rounds.
+  - **Tests** (in `crates/dlabs-agent/src/orchestrator.rs`, not `dlabs-pty`): a fixed block runs round 1; the third broken block makes the lead answer without one; one broken block plus six delegations runs exactly 5 worker rounds before the limit; the instructions forbid the lead from changing the project and require failed tasks back. Only the lead is scripted in the fake runner, so a worker turn cannot eat a lead reply.
 - **Upstream:** 9c98443 (lead instructions), d953679 (round accounting).
   - The lead may read and check results but must not edit files or run commands that change anything; every change goes to a worker.
   - A result with `ok="false"` is not done: the lead hands it out again next round, preferably to another worker, and never closes the job while a needed task is still failed. The final answer says which worker did what, or which task is still failed when the rounds run out.
