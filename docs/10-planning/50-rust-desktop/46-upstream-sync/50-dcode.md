@@ -257,8 +257,8 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Depends on:** S4.1, S4.2 (DMarket storefront assets and image routes) for the images to show.
 - **Verify:** `cargo test -p dlabs-plugin-host --test installer_test`, `cargo run -p dlabs-server -- package pack plugins/DCode`.
 
-### S5.9 Developer workflow (partial, first slice done)
-- **Status:** partial. Core `901dd55` (files interface gains `create-dir` and `rename`), DCode `d8c3de8`:
+### S5.9 Developer workflow (done)
+- **Status:** done for the Rust port. Core `901dd55` (files interface gains `create-dir` and `rename`), DCode `d8c3de8`:
   `GET /files/find` with upstream's ranking, `POST /files/create|rename|delete`, the ported `QuickOpenDialog` and
   `CommandPaletteDialog` on ⌘P / ⌘⇧P, and the palette's command list.
 - **Verified:** ⌘P lists the project, ⌘⇧P lists the commands, and "New Folder in Project Root" creates one that the
@@ -271,6 +271,11 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   `{tasks: [...]}` again, so the Tasks layout is no longer empty.
 - **Remaining from `a28c8a6`:** nothing functional; the daemon-side scheduler changes (`scheduler.py`, `worker.py`)
   belong to the Python agent, which this port does not carry.
+- **Quick open fixed (2026-12-01):** `/files/find` walked at most 5000 entries, so in this repo it never reached `plugins/`;
+  it now lists tracked files with `git ls-files`, adds each nested package repo (`plugins/<name>/.git`, ignored by the
+  outer repo), and caches the merged index in KV for an hour. A cached query answers in ~0.1 s and ranks
+  `plugins/DCode/src/git.rs` first for `git.rs`. Tests: `split_git_files` filtering and the exact/prefix/substring/path
+  ranking order.
 - **Upstream account:** `a28c8a6`.
 
 ### S5.10 Git page: inline diff of the selected change, branch switch menu, Git Graph toggle
