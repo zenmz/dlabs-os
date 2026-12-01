@@ -1,0 +1,57 @@
+<svg
+    aria-hidden="true"
+    width="0"
+    height="0"
+    style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;"
+>
+    <defs>
+        <filter
+            id="dlabsos-liquid-glass"
+            x="0%"
+            y="0%"
+            width="100%"
+            height="100%"
+            filterUnits="objectBoundingBox"
+        >
+            <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.01 0.01"
+                numOctaves="1"
+                seed="5"
+                result="turbulence"
+            />
+            <feGaussianBlur in="turbulence" stdDeviation="3" result="softMap" />
+            <feDisplacementMap
+                in="SourceGraphic"
+                in2="softMap"
+                scale="28"
+                xChannelSelector="R"
+                yChannelSelector="G"
+            />
+        </filter>
+        <filter
+            id="dlabsos-liquid-glass-strong"
+            x="0%"
+            y="0%"
+            width="100%"
+            height="100%"
+            filterUnits="objectBoundingBox"
+        >
+            <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.01 0.01"
+                numOctaves="1"
+                seed="5"
+                result="turbulence"
+            />
+            <feGaussianBlur in="turbulence" stdDeviation="3" result="softMap" />
+            <feDisplacementMap
+                in="SourceGraphic"
+                in2="softMap"
+                scale="96"
+                xChannelSelector="R"
+                yChannelSelector="G"
+            />
+        </filter>
+    </defs>
+</svg>

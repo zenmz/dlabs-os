@@ -1026,6 +1026,10 @@
         justify-content: flex-end;
     }
 
+    .ai-chat:not(.is-embedded) {
+        --dlabsos-text-muted: color-mix(in srgb, var(--dlabsos-text) 82%, transparent);
+    }
+
     .ai-avatar {
         flex-shrink: 0;
         width: 1.7rem;
@@ -1047,10 +1051,19 @@
         flex-direction: column;
         border-radius: 1.1rem;
         border: 1px solid var(--dlabsos-surface-border);
-        background: var(--dlabsos-surface-strong);
-        backdrop-filter: blur(4px) saturate(180%);
-        box-shadow: 0 1px 2px rgb(15 23 42 / 0.08), 0 24px 48px -14px rgb(15 23 42 / 0.4);
+        background: var(--dlabsos-liquid-tint);
+        -webkit-backdrop-filter: var(--dlabsos-liquid-blur);
+        backdrop-filter: var(--dlabsos-liquid-blur);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-liquid-shadow);
         transition: background 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease, backdrop-filter 0.28s ease;
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        .ai-panel:not(.is-ambient) {
+            background: var(--dlabsos-panel-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
 
     /* embedded: the host window paints the surface; the chat fills it with the input pinned to the bottom */
@@ -1141,10 +1154,17 @@
 
     .ai-msg.ai {
         align-self: flex-start;
-        background: var(--dlabsos-panel-bg-muted);
-        border: 1px solid var(--dlabsos-panel-border);
+        background: var(--dlabsos-glass-bg);
+        border: 1px solid var(--dlabsos-surface-border);
+        box-shadow: var(--dlabsos-liquid-shine);
         color: var(--dlabsos-text);
         border-bottom-left-radius: 0.3rem;
+    }
+
+    .ai-chat.is-embedded .ai-msg.ai {
+        background: var(--dlabsos-panel-bg-muted);
+        border-color: var(--dlabsos-panel-border);
+        box-shadow: none;
     }
 
     .ai-msg.user {
@@ -1322,10 +1342,19 @@
         padding: 0.4rem;
         border-radius: 0.85rem;
         border: 1px solid var(--dlabsos-surface-border);
-        background: var(--dlabsos-surface-strong);
-        backdrop-filter: blur(4px) saturate(180%);
-        box-shadow: 0 1px 2px rgb(15 23 42 / 0.08), 0 20px 40px -14px rgb(15 23 42 / 0.4);
+        background: var(--dlabsos-material-menu-bg);
+        -webkit-backdrop-filter: var(--dlabsos-material-menu-filter);
+        backdrop-filter: var(--dlabsos-material-menu-filter);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-shadow-md);
         animation: ai-panel-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        .ai-command-menu {
+            background: var(--dlabsos-panel-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
 
     .ai-command-option {
@@ -1370,7 +1399,6 @@
         white-space: nowrap;
     }
 
-    /* deliberately not part of .is-ambient: stays solid and ready to type */
     .ai-input-row {
         display: flex;
         /* single line: avatar and text centered */
@@ -1378,8 +1406,24 @@
         gap: 0.5rem;
         padding: 0.4rem 0.75rem 0.4rem 0.6rem;
         border-radius: 1.25rem;
+        background: var(--dlabsos-liquid-tint);
+        -webkit-backdrop-filter: var(--dlabsos-liquid-blur);
+        backdrop-filter: var(--dlabsos-liquid-blur);
+        border: 1px solid var(--dlabsos-surface-border);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-glass-shadow);
+        transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .ai-input-row:focus-within {
+        background: var(--dlabsos-liquid-tint-hover);
+    }
+
+    .ai-chat.is-embedded .ai-input-row {
         background: var(--dlabsos-input-bg);
-        border: 1px solid var(--dlabsos-panel-border);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        border-color: var(--dlabsos-panel-border);
+        box-shadow: none;
     }
 
     /* multi-line: avatar sticks to the top, text grows downward */
@@ -1397,7 +1441,10 @@
         /* height is set imperatively by autoGrow(); the transition smooths growth/shrink */
         transition: height 0.16s ease-out;
         border: none;
+        border-radius: 0;
         background: transparent;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
         outline: none;
         box-shadow: none;
         appearance: none;
@@ -1414,6 +1461,8 @@
     .ai-input-row textarea:focus,
     .ai-input-row textarea:focus-visible {
         outline: none;
+        background: transparent;
+        border-color: transparent;
         box-shadow: none;
     }
 
@@ -1439,7 +1488,7 @@
 
     /* fades while ambient like .ai-body; only .ai-input-row stays */
     .ai-panel.is-ambient .ai-footer-actions {
-        opacity: 0.35;
+        opacity: 0.72;
     }
 
     .ai-footer-btn {
@@ -1448,7 +1497,7 @@
         gap: 0.3rem;
         border: none;
         background: transparent;
-        color: var(--dlabsos-text-muted);
+        color: var(--dlabsos-text);
         font-size: 0.7rem;
         font-weight: 600;
         padding: 0.3rem 0.6rem;
@@ -1629,10 +1678,19 @@
         padding: 0.4rem;
         border-radius: 0.85rem;
         border: 1px solid var(--dlabsos-surface-border);
-        background: var(--dlabsos-surface-strong);
-        backdrop-filter: blur(4px) saturate(180%);
-        box-shadow: 0 1px 2px rgb(15 23 42 / 0.08), 0 20px 40px -14px rgb(15 23 42 / 0.4);
+        background: var(--dlabsos-material-menu-bg);
+        -webkit-backdrop-filter: var(--dlabsos-material-menu-filter);
+        backdrop-filter: var(--dlabsos-material-menu-filter);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-shadow-md);
         animation: ai-panel-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        .ai-command-menu {
+            background: var(--dlabsos-panel-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
 
     .ai-model-option {
@@ -1730,9 +1788,9 @@
         flex-shrink: 0;
         font-size: 0.6rem;
         font-weight: 600;
-        color: var(--dlabsos-text-muted);
-        background: var(--dlabsos-panel-bg-muted);
-        border: 1px solid var(--dlabsos-panel-border);
+        color: var(--dlabsos-text);
+        background: var(--dlabsos-fill-secondary);
+        border: 1px solid var(--dlabsos-surface-border);
         padding: 0.1rem 0.4rem;
         border-radius: 0.35rem;
     }

@@ -69,8 +69,8 @@
         --dlabsos-material-bar-bg: color-mix(in srgb, var(--dlabsos-surface-strong) 72%, transparent);
         --dlabsos-material-bar-filter: blur(20px) saturate(180%);
         /* Menu material: menus are small and short-lived, so their backdrop blur stays cheap, unlike full windows. */
-        --dlabsos-material-menu-bg: color-mix(in srgb, var(--dlabsos-surface-strong) 58%, transparent);
-        --dlabsos-material-menu-filter: blur(28px) saturate(190%);
+        --dlabsos-material-menu-bg: color-mix(in srgb, var(--dlabsos-surface-strong) 42%, transparent);
+        --dlabsos-material-menu-filter: blur(4px) saturate(165%);
         /* Opaque enough to keep --dlabsos-text readable over any background photo. */
         --dlabsos-surface-soft: rgb(255 255 255 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.12);
@@ -81,12 +81,21 @@
         --dlabsos-input-bg-solid: rgb(255 255 255 / 0.92);
         --dlabsos-input-highlight: inset 0 1px 0 rgb(255 255 255 / 0.65);
 
+        /* Liquid Glass standard material tokens. */
+        --dlabsos-liquid-tint: rgb(255 255 255 / 0.24);
+        --dlabsos-liquid-tint-hover: rgb(255 255 255 / 0.36);
+        --dlabsos-liquid-shine: inset 0 1px 0 0 rgb(255 255 255 / 0.65), inset 1px 0 0 0 rgb(255 255 255 / 0.35), inset 0 -1px 0 0 rgb(255 255 255 / 0.2);
+        --dlabsos-liquid-shadow: 0 8px 24px -4px rgb(0 0 0 / 0.16), 0 2px 6px rgb(0 0 0 / 0.08);
+        --dlabsos-liquid-blur: blur(4px) saturate(165%);
+        --dlabsos-liquid-filter: none;
+        --dlabsos-liquid-ease: cubic-bezier(0.175, 0.885, 0.32, 2.2);
+
         /* Glassy control material (search pills, sticky sidebar inputs, glass fields). */
-        --dlabsos-glass-bg: rgb(255 255 255 / 0.36);
+        --dlabsos-glass-bg: rgb(255 255 255 / 0.3);
         --dlabsos-glass-bg-focus: rgb(255 255 255 / 0.68);
         --dlabsos-glass-border: rgb(255 255 255 / 0.68);
-        --dlabsos-glass-shadow: 0 2px 10px rgb(0 0 0 / 0.06), 0 0 0 0.5px rgb(0 0 0 / 0.08);
-        --dlabsos-glass-filter: blur(18px) saturate(180%);
+        --dlabsos-glass-shadow: var(--dlabsos-liquid-shine), 0 2px 10px rgb(0 0 0 / 0.06), 0 0 0 0.5px rgb(0 0 0 / 0.08);
+        --dlabsos-glass-filter: blur(4px) saturate(165%);
         --dlabsos-sidebar-scrim: color-mix(in srgb, var(--dlabsos-surface-strong) 91%, var(--dlabsos-text) 9%);
 
         --dlabsos-text: #1d1d1f;
@@ -210,10 +219,15 @@
         --dlabsos-input-bg-solid: rgb(16 22 30 / 0.9);
         --dlabsos-input-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
 
-        --dlabsos-glass-bg: rgb(255 255 255 / 0.06);
+        --dlabsos-liquid-tint: rgb(20 27 37 / 0.42);
+        --dlabsos-liquid-tint-hover: rgb(28 38 52 / 0.54);
+        --dlabsos-liquid-shine: inset 0 1px 0 0 rgb(255 255 255 / 0.22), inset 1px 0 0 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 0 rgb(255 255 255 / 0.06);
+        --dlabsos-liquid-shadow: 0 10px 26px -4px rgb(0 0 0 / 0.45), 0 0 0 0.5px rgb(255 255 255 / 0.1);
+
+        --dlabsos-glass-bg: rgb(255 255 255 / 0.08);
         --dlabsos-glass-bg-focus: rgb(20 27 37 / 0.72);
         --dlabsos-glass-border: rgb(255 255 255 / 0.16);
-        --dlabsos-glass-shadow: 0 2px 10px rgb(0 0 0 / 0.28), 0 0 0 0.5px rgb(255 255 255 / 0.08);
+        --dlabsos-glass-shadow: var(--dlabsos-liquid-shine), 0 2px 10px rgb(0 0 0 / 0.28), 0 0 0 0.5px rgb(255 255 255 / 0.08);
         --dlabsos-sidebar-scrim: color-mix(in srgb, var(--dlabsos-surface-strong) 82%, black 18%);
 
         --dlabsos-text: #f5f5f7;
@@ -258,6 +272,26 @@
             fill 0.35s ease,
             stroke 0.35s ease,
             box-shadow 0.35s ease !important;
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        body.desktop-body {
+            --dlabsos-liquid-blur: none;
+            --dlabsos-liquid-filter: none;
+            --dlabsos-liquid-tint: var(--dlabsos-panel-bg-solid);
+            --dlabsos-liquid-tint-hover: var(--dlabsos-panel-bg-muted-solid);
+            --dlabsos-liquid-shine: none;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        body.desktop-body {
+            --dlabsos-liquid-ease: ease;
+        }
+        body.theme-transition,
+        body.theme-transition * {
+            transition: none !important;
+        }
     }
 
     /* .dlabsos-btn* lives in the scoped <style> of Button.svelte: styled buttons come ONLY from <Button variant=...>, native <button> stays neutral. .dlabsos-modal-* below stays global (dialog footer/error layout, not buttons). */
@@ -811,6 +845,7 @@
 
 
     .dlabsos-nav-item {
+        position: relative;
         display: flex;
         align-items: center;
         gap: 0.55rem;
@@ -824,6 +859,7 @@
         cursor: pointer;
         text-align: left;
         font-size: var(--dlabsos-fs-body);
+        transition: none;
     }
 
     .dlabsos-nav-item:hover {
@@ -1336,23 +1372,42 @@
 
     /* Menu / dropdown: floating action list. */
     .dlabsos-menu {
-        background: var(--dlabsos-material-menu-bg);
-        -webkit-backdrop-filter: var(--dlabsos-material-menu-filter);
-        backdrop-filter: var(--dlabsos-material-menu-filter);
+        position: relative;
+        isolation: isolate;
+        overflow-x: hidden;
+        overflow-y: auto;
+        background: transparent;
         border: 1px solid var(--dlabsos-surface-border);
         border-radius: var(--dlabsos-radius-lg);
         box-shadow: var(--dlabsos-shadow-md);
         padding: var(--dlabsos-space-1);
         min-width: 10rem;
     }
+    .dlabsos-menu::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        background: var(--dlabsos-material-menu-bg);
+        -webkit-backdrop-filter: var(--dlabsos-material-menu-filter);
+        backdrop-filter: var(--dlabsos-material-menu-filter);
+        filter: var(--dlabsos-liquid-filter);
+        box-shadow: var(--dlabsos-liquid-shine);
+        pointer-events: none;
+    }
     @media (prefers-reduced-transparency: reduce) {
-        .dlabsos-menu {
+        .dlabsos-menu::before {
             background: var(--dlabsos-panel-bg-solid);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
+            filter: none;
+            box-shadow: none;
         }
     }
     .dlabsos-menu-item {
+        position: relative;
+        z-index: 1;
         display: flex;
         align-items: center;
         gap: var(--dlabsos-space-2);
@@ -1365,9 +1420,10 @@
         cursor: pointer;
         text-align: left;
         font-size: var(--dlabsos-fs-md);
+        transition: none;
     }
     .dlabsos-menu-item svg { flex-shrink: 0; }
-    .dlabsos-menu-item:hover { background: var(--dlabsos-surface-hover); }
+    .dlabsos-menu-item[type='button']:hover { background: var(--dlabsos-surface-hover); }
     .dlabsos-menu-item.is-danger { color: var(--dlabsos-danger); }
     /* Non-interactive heading (e.g. app/section name): bold, no hover. */
     .dlabsos-menu-item.is-header { cursor: default; font-weight: var(--dlabsos-fw-semibold); }
@@ -1399,11 +1455,22 @@
     }
     .dockmenu-wrap { position: relative; }
     .dockmenu-visual {
-        background: var(--dlabsos-surface-soft);
-        backdrop-filter: blur(4px) saturate(180%);
+        background: var(--dlabsos-liquid-tint);
+        -webkit-backdrop-filter: var(--dlabsos-liquid-blur);
+        backdrop-filter: var(--dlabsos-liquid-blur);
+        filter: var(--dlabsos-liquid-filter);
         border: 1px solid var(--dlabsos-surface-border);
         border-radius: var(--dlabsos-radius-lg);
-        box-shadow: var(--dlabsos-shadow-md);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-shadow-md);
+    }
+    @media (prefers-reduced-transparency: reduce) {
+        .dockmenu-visual {
+            background: var(--dlabsos-panel-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            filter: none;
+            box-shadow: var(--dlabsos-shadow-md);
+        }
     }
     /* Pure decoration layer (nubbin via clip-path, bind:clientWidth/Height in DockContextMenu.svelte); pointer-events:none so it NEVER takes part in menu hit-testing. */
     .dockmenu-backdrop {
@@ -1434,6 +1501,7 @@
         text-align: left;
         font-size: var(--dlabsos-fs-md);
         white-space: nowrap;
+        transition: none;
     }
     .dockmenu-item[data-highlighted] { background: var(--dlabsos-surface-hover); outline: none; }
     .dockmenu-item.is-header { color: var(--dlabsos-text); cursor: default; font-weight: var(--dlabsos-fw-semibold); }

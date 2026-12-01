@@ -16,6 +16,9 @@
     let scrollIdleTimer = null;
 
     function handlePointerMove(event) {
+        if (event.target?.closest?.('.dlabsos-menu, .dockmenu-shell, .desktop-window')) {
+            return;
+        }
         const relX = event.clientX / window.innerWidth - 0.5;
         const relY = event.clientY / window.innerHeight - 0.5;
         targetX = relX;

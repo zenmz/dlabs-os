@@ -9,6 +9,7 @@
     import { widgetLayout, setWidgetHidden, isWidgetHidden, stackRailsRight, railsAreStacked, defaultWidgetLayout, applyWidgetLayout } from './widgetLayoutStore.js';
     import Window from './Window.svelte';
     import Background from './Background.svelte';
+    import { LiquidGlassDefs } from '@dlabsos/ui';
     import DockIcon from './DockIcon.svelte';
     import DockContextMenu from './DockContextMenu.svelte';
     import ContextMenu from './ContextMenu.svelte';
@@ -510,6 +511,8 @@
         <WidgetHost />
     </div>
 
+    <LiquidGlassDefs />
+
     {#if $featureTourOpen}
         <WelcomeShowcase on:close={dismissFeatureTour} />
     {/if}
@@ -708,12 +711,45 @@
         left: 1.25rem;
         transform: translateY(-50%);
         z-index: 10;
+        isolation: isolate;
         display: grid;
         grid-template-columns: repeat(var(--dock-cols, 1), auto);
         justify-items: center;
         align-content: start;
         gap: var(--dock-gap, 0.85rem);
+        padding: 0.55rem;
+        border-radius: var(--dlabsos-radius-xl);
         transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
+    }
+
+    /* Single shared backdrop layer keeps GPU rasterization off individual dock icons. */
+    .desktop-dock::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        background: var(--dlabsos-liquid-tint);
+        -webkit-backdrop-filter: var(--dlabsos-liquid-blur);
+        backdrop-filter: var(--dlabsos-liquid-blur);
+        filter: var(--dlabsos-liquid-filter);
+        border: 1px solid var(--dlabsos-surface-border);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-liquid-shadow);
+        pointer-events: none;
+    }
+
+    .desktop-dock.is-scrolling::before {
+        inset: 0 0.2rem;
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        .desktop-dock::before {
+            background: var(--dlabsos-surface-strong);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            filter: none;
+            box-shadow: var(--dlabsos-shadow-md);
+        }
     }
 
     /* Direct rail children that aren't app tiles span a full row. */

@@ -38,7 +38,7 @@
         <slot />
     </ContextMenu.Trigger>
     <ContextMenu.Portal>
-        <ContextMenu.Content class="dlabsos-menu" sideOffset={0} alignOffset={0}>
+        <ContextMenu.Content class="dlabsos-menu" sideOffset={0} alignOffset={0} onOpenAutoFocus={(e) => e.preventDefault()}>
             <ContextMenuNodes {items} {choose} />
         </ContextMenu.Content>
     </ContextMenu.Portal>

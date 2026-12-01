@@ -212,7 +212,8 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `cargo test -p dlabs-http`, `pnpm build`. Manual: a fresh profile shows the tour once after onboarding; the context menu reopens it; the images load in the desktop app.
 
 ### S1.15 Liquid Glass default material, menu and sidebar hover stability
-- **Status:** todo
+- **Status:** done. Twelve files applied clean from `6328ae0` (`app.css`, the two menus, `ui/index.js` export, `StatTile`, `WidgetCard`, new `LiquidGlassDefs.svelte`, `Background`, `DesktopIcon`, `DockContextMenu`, `DockIcon`, `AiChat.svelte`); `Desktop.svelte` merged by hand (import/mount of `LiquidGlassDefs`, dock `::before` glass layer, `.is-scrolling` inset, reduced-transparency fallback), and the design-system doc sentence took upstream's Liquid Glass wording.
+  - **Verified:** `pnpm build` and `pnpm test:js` (1223) pass; `widgets/DCalendar` builds. In the dev app the dock `::before` computes `rgba(20,27,37,0.42)` + `blur(4px) saturate(1.65)`, the SVG filter definitions mount once, and widget cards render glass. The context menu could not be opened in the headless browser (its pointer path needs a real user), so menu glass is verified by the applied CSS and computed tokens only.
 - **Upstream:** `6328ae0`. `resources/css/app.css` (+98), new `layout/LiquidGlassDefs.svelte` (SVG filter/turbulence definitions), `desktop/{Desktop,DesktopIcon,Background,DockContextMenu}.svelte`, `ui/index.js` (export), `WidgetCard`/`StatTile`, `ContextMenu`/`DropdownMenu` hover, `docs/00-reference/50-workspace/30-design-system.md`.
 - **Rust target:** the same paths; `WidgetCard`, `StatTile` and the menus already carry the S1.11 glass vocabulary, so this is a patch on top.
 - **Change:** apply clean per file; the CSS block replaces the S2.11 menu material tokens, so take the whole `app.css` hunk instead of merging line by line. `LiquidGlassDefs` is a new component that `Desktop.svelte` mounts once.

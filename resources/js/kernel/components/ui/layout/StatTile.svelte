@@ -40,6 +40,18 @@
         --stat-color: var(--dlabsos-text);
     }
     .dlabsos-stattile.is-plain { padding: 0; background: none; border: 0; }
+    :global(.dlabsos-widget-card) .dlabsos-stattile:not(.is-plain) {
+        background: var(--dlabsos-glass-bg);
+        border-color: var(--dlabsos-surface-border);
+        box-shadow: var(--dlabsos-liquid-shine);
+    }
+    @media (prefers-reduced-transparency: reduce) {
+        :global(.dlabsos-widget-card) .dlabsos-stattile:not(.is-plain) {
+            background: var(--dlabsos-panel-bg);
+            border-color: var(--dlabsos-panel-border);
+            box-shadow: none;
+        }
+    }
     .tone-success { --stat-color: var(--dlabsos-green); }
     .tone-warn { --stat-color: var(--dlabsos-warn); }
     .tone-danger { --stat-color: var(--dlabsos-danger); }

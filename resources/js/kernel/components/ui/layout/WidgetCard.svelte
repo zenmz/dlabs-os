@@ -38,14 +38,15 @@
         padding: var(--dlabsos-space-4);
         border-radius: var(--dlabsos-radius-xl);
         border: 1px solid var(--dlabsos-surface-border);
-        background: var(--dlabsos-surface-soft);
+        background: var(--dlabsos-liquid-tint);
         overflow: hidden;
         container-type: size;
         transform: perspective(1200px) rotateX(0deg) rotateY(0deg) translateY(0) scale(1);
         transform-origin: center center;
         transition: transform 550ms cubic-bezier(0.25, 0.8, 0.25, 1);
-        backdrop-filter: blur(4px) saturate(180%);
-        box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
+        -webkit-backdrop-filter: var(--dlabsos-liquid-blur);
+        backdrop-filter: var(--dlabsos-liquid-blur);
+        box-shadow: var(--dlabsos-liquid-shine), var(--dlabsos-liquid-shadow);
         /* own GPU layer so hover start/stop does not re-promote it every frame */
         will-change: transform;
     }
@@ -80,6 +81,14 @@
     .dlabsos-widget-card:hover { transform: perspective(1200px) rotateX(3.2deg) rotateY(-2.3deg) translateY(-4px) scale(1.012); }
     .dlabsos-widget-card:hover::after { opacity: 1; }
     .dlabsos-widget-card:hover::before { transform: translateX(130%); }
+
+    @media (prefers-reduced-transparency: reduce) {
+        .dlabsos-widget-card {
+            background: var(--dlabsos-surface-strong);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+    }
 
     @media (prefers-reduced-motion: reduce) {
         .dlabsos-widget-card, .dlabsos-widget-card::before, .dlabsos-widget-card::after { transition: none; }

@@ -100,15 +100,15 @@
         border: 1px solid var(--dlabsos-surface-border);
         background: var(--dlabsos-surface-soft);
         /* no backdrop-filter: dozens of small blurs over the parallax background make window scroll raster late */
-        box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
+        box-shadow: var(--dlabsos-liquid-shine), 0 8px 20px -8px rgb(30 41 59 / 0.35);
         color: var(--dlabsos-text);
         cursor: pointer;
-        transition: transform 150ms ease, box-shadow 150ms ease;
+        transition: transform 150ms ease, box-shadow 150ms ease, background 150ms ease;
     }
 
     .desktop-dock-icon:hover {
         transform: translateX(6px) scale(1.06);
-        box-shadow: 0 10px 26px -8px rgb(30 41 59 / 0.45);
+        box-shadow: var(--dlabsos-liquid-shine), 0 10px 26px -8px rgb(30 41 59 / 0.45);
     }
 
     /* While drag-reordering the icon lifts and the tooltip hides (`dragging` → tipOpen=false) so it does not cover icons sliding into place. */

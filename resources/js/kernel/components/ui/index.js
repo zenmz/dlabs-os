@@ -62,6 +62,7 @@ export { default as Select } from './primitives/Select.svelte';
 export { default as Checkbox } from './primitives/Checkbox.svelte';
 export { default as Radio } from './primitives/Radio.svelte';
 export { default as Toggle } from './primitives/Toggle.svelte';
+export { default as LiquidGlassDefs } from './primitives/LiquidGlassDefs.svelte';
 export { default as Slider } from './primitives/Slider.svelte';
 export { default as Stepper } from './primitives/Stepper.svelte';
 export { default as Field } from './primitives/Field.svelte';

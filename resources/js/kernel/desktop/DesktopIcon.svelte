@@ -64,9 +64,20 @@
         border-radius: var(--dlabsos-radius-lg);
         border: 1px solid var(--dlabsos-surface-border);
         background: var(--dlabsos-surface-soft);
-        box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
+        box-shadow: var(--dlabsos-liquid-shine), 0 8px 20px -8px rgb(30 41 59 / 0.35);
         color: var(--dlabsos-text);
         flex-shrink: 0;
+        transition: transform 150ms ease, box-shadow 150ms ease;
+    }
+
+    .desktop-icon:hover .desktop-icon-glyph {
+        transform: translateY(-2px) scale(1.04);
+        box-shadow: var(--dlabsos-liquid-shine), 0 12px 24px -8px rgb(30 41 59 / 0.45);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .desktop-icon-glyph { transition: none; }
+        .desktop-icon:hover .desktop-icon-glyph { transform: none; }
     }
 
     /* The wallpaper may be light OR dark, so label legibility cannot rely on theme text tokens; a thin dark pill behind it guarantees contrast in both themes. */

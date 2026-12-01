@@ -38,6 +38,7 @@
             {side}
             {align}
             {sideOffset}
+            onOpenAutoFocus={(e) => e.preventDefault()}
         >
             {#if items && items.length}
                 {#each items as item}

@@ -64,6 +64,7 @@
             side="right"
             align="center"
             sideOffset={12}
+            onOpenAutoFocus={(e) => e.preventDefault()}
         >
             <div class="dockmenu-wrap">
                 <div
