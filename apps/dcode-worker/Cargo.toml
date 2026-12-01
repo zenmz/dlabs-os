@@ -1,0 +1,16 @@
+[package]
+name = "dlabs-dcode-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "dcode-worker"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+dlabs-agent = { path = "../../crates/dlabs-agent" }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

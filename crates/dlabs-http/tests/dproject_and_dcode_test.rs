@@ -482,3 +482,214 @@ async fn notices_from_the_mailbox_are_kept_listed_and_drained() {
     let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["notices"].as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
+    use sqlx::Row;
+
+    let (app, _temp, manager) = setup_app().await;
+    let call = |app: axum::Router, method: &'static str, uri: String, body: Option<Value>| async move {
+        let mut request = Request::builder().method(method).uri(uri).header("x-dlabsos-request", "true");
+        let body = match body {
+            Some(value) => {
+                request = request.header("content-type", "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        let resp = app.oneshot(request.body(body).unwrap()).await.unwrap();
+        let status = resp.status();
+        let value: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        (status, value)
+    };
+    let pool = manager.get_package("dcode").await.unwrap().db_pool.clone().unwrap();
+
+    let (status, task) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dcode/tasks".into(),
+        Some(json!({ "project_id": 1, "title": "Provider task" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    assert_eq!(task["provider"], "claude", "a task without a provider runs on claude");
+    let id = task["id"].as_i64().unwrap();
+    let base = format!("/api/plugins/dcode/tasks/{id}");
+
+    // Only the three known CLIs are accepted.
+    let (status, _) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "gpt" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, task) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "agy" }))).await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["provider"], "agy");
+
+    // A task must be `todo` and configured before a worker may claim it.
+    let (status, _) = call(
+        app.clone(),
+        "PATCH",
+        base.clone(),
+        Some(json!({ "status": "todo", "is_configured": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, claimed) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/agent/tasks/{id}/claim"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    assert_eq!(claimed["status"], "running");
+    assert_eq!(claimed["provider"], "agy");
+    let session = claimed["agent_session_id"].as_str().unwrap().to_string();
+    assert!(claimed["provider_session_id"].is_null());
+
+    // A second claim loses the race.
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/agent/tasks/{id}/claim"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // The provider handle is only accepted for the live session and its provider.
+    let (status, _) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/agent/tasks/{id}/provider-session"),
+        Some(json!({ "agent_session_id": "stale", "provider": "agy", "provider_session_id": "h-1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/agent/tasks/{id}/provider-session"),
+        Some(json!({ "agent_session_id": session, "provider": "claude", "provider_session_id": "h-1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/agent/tasks/{id}/provider-session"),
+        Some(json!({ "agent_session_id": session, "provider": "agy", "provider_session_id": "h-1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let handle: Option<String> = sqlx::query("SELECT provider_session_id FROM dcode_tasks WHERE id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(handle.as_deref(), Some("h-1"));
+
+    // The CLI is frozen while the task runs; an edit at rest drops both sessions.
+    let (status, body) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "claude" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["key"], "dcode::tasks.provider_locked_running");
+    let (status, task) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "title": "Renamed" }))).await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert!(task["agent_session_id"].is_null());
+    assert!(task["provider_session_id"].is_null());
+    assert_eq!(task["provider"], "agy");
+
+    // A fresh answer puts the task back in the queue; an answer to a live run keeps its context.
+    sqlx::query("UPDATE dcode_tasks SET status = 'feedback', feedback_context = 'running', feedback_question = 'Lanjut?', agent_session_id = NULL WHERE id = ?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/tasks/{id}/answer-feedback"),
+        Some(json!({ "answer": "Lanjut" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "todo");
+    let row = sqlx::query("SELECT status, feedback_question, feedback_answer FROM dcode_tasks WHERE id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>(0), "todo");
+    assert_eq!(row.get::<Option<String>, _>(1), None);
+    assert_eq!(row.get::<String, _>(2), "Lanjut");
+
+    sqlx::query("UPDATE dcode_tasks SET status = 'feedback', feedback_context = 'running', feedback_question = 'Lagi?', agent_session_id = 'live' WHERE id = ?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dcode/tasks/{id}/answer-feedback"),
+        Some(json!({ "answer": "Ya" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "running");
+
+    // Retry: configured tasks return to `todo`, unconfigured ones to `backlog`, sessions dropped.
+    sqlx::query("UPDATE dcode_tasks SET status = 'cancelled', agent_session_id = 'x', provider_session_id = 'y' WHERE id = ?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, task) = call(app.clone(), "POST", format!("/api/plugins/dcode/tasks/{id}/retry"), None).await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["status"], "todo");
+    assert!(task["agent_session_id"].is_null());
+    assert!(task["provider_session_id"].is_null());
+}
+
+#[tokio::test]
+async fn a_worker_heartbeat_says_no_cli_only_when_not_one_provider_runs() {
+    let (app, _temp, _manager) = setup_app().await;
+    let call = |app: axum::Router, method: &str, uri: &str, body: Option<serde_json::Value>| {
+        let request = axum::http::Request::builder().method(method).uri(uri);
+        let request = match body {
+            Some(body) => request.header("content-type", "application/json").body(axum::body::Body::from(body.to_string())),
+            None => request.body(axum::body::Body::empty()),
+        };
+        let request = request.unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+        }
+    };
+
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dcode/agent/heartbeat",
+        Some(serde_json::json!({ "providers": { "claude": false, "agy": false, "codex": false } })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"], "no_cli");
+
+    let (status, body) = call(app.clone(), "GET", "/api/plugins/dcode/agent/heartbeat", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"], "no_cli");
+    assert_eq!(body["providers"]["agy"], false);
+
+    let (status, body) = call(
+        app,
+        "POST",
+        "/api/plugins/dcode/agent/heartbeat",
+        Some(serde_json::json!({ "providers": { "claude": false, "agy": true, "codex": false } })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"], "ready");
+}
