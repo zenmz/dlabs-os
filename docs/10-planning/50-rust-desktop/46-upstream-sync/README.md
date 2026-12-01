@@ -1,5 +1,7 @@
 # Workplan: upstream sync S0-S9
 
+Upstream after `6328ae0` (core) and after the plugin heads below is planned in [48-parity-sync](../48-parity-sync/README.md).
+
 Port the upstream Laravel commits that landed after the 1.0 parity sync into the Rust rewrite: core `684a272..6328ae0` (49 commits) and the newest commits of the DCode, DSpec, DProject and DVault repos. Read this file first, then the area file of the task you take. Task fields and the definition of done follow [45-workplan-upstream-parity](../45-workplan-upstream-parity.md) and [the plan README](../README.md#how-an-agent-executes-this-plan).
 
 ## Upstream ranges
