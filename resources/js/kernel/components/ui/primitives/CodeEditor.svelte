@@ -74,6 +74,35 @@
             );
         });
 
+    // VS Code "Modern" palette for code languages; the colours are variables a package sets, with the kernel's as fallback.
+    const vscodeHighlight = () =>
+        once('vscode', async () => {
+            const [{ HighlightStyle, syntaxHighlighting }, { tags }] = await Promise.all([import('@codemirror/language'), import('@lezer/highlight')]);
+            const c = (name) => `var(--dc-syn-${name}, var(--dlabsos-text))`;
+            return syntaxHighlighting(
+                HighlightStyle.define([
+                    { tag: [tags.keyword, tags.definitionKeyword, tags.modifier, tags.operatorKeyword, tags.self, tags.bool, tags.null, tags.atom], color: c('keyword') },
+                    { tag: [tags.controlKeyword, tags.moduleKeyword], color: c('control') },
+                    { tag: [tags.string, tags.special(tags.string), tags.character, tags.docString], color: c('string') },
+                    { tag: [tags.regexp], color: c('regexp') },
+                    { tag: [tags.escape], color: c('escape') },
+                    { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: c('comment') },
+                    { tag: [tags.number, tags.integer, tags.float], color: c('number') },
+                    { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: c('function') },
+                    { tag: [tags.variableName, tags.propertyName, tags.attributeName, tags.labelName], color: c('variable') },
+                    { tag: [tags.typeName, tags.className, tags.namespace], color: c('type') },
+                    { tag: [tags.tagName, tags.processingInstruction, tags.meta], color: c('keyword') },
+                    { tag: [tags.operator, tags.punctuation, tags.bracket, tags.separator], color: c('text') },
+                    { tag: [tags.heading], color: c('keyword'), fontWeight: 'bold' },
+                    { tag: tags.strong, fontWeight: 'bold' },
+                    { tag: tags.emphasis, fontStyle: 'italic' },
+                    { tag: tags.strikethrough, textDecoration: 'line-through' },
+                    { tag: [tags.link, tags.url], color: c('string'), textDecoration: 'underline' },
+                    { tag: tags.invalid, color: c('invalid') },
+                ]),
+            );
+        });
+
     // Lint extension (gutter + token theme) built once per page and shared across editors.
     const lintSupport = () =>
         once('lint', async () => {
@@ -143,6 +172,8 @@
     export let completions = null;
     /** Extra CodeMirror extensions (e.g. a package's highlight style), applied after the built-in theme; pass a stable reference, a new one reconfigures. */
     export let extensions = [];
+    /** Built-in highlight palette for code languages: '' (CodeMirror default) or 'vscode' (the package sets --dc-syn-*). */
+    export let syntaxTheme = '';
 
     const dispatch = createEventDispatcher();
     let el;
@@ -172,11 +203,12 @@
     const attrExt = (text) => (text ? cm.EditorView.contentAttributes.of({ 'aria-label': text }) : []);
 
     onMount(async () => {
-        const [{ EditorView, basicSetup }, { EditorState, EditorSelection, Compartment }, pure, initialLang] = await Promise.all([
+        const [{ EditorView, basicSetup }, { EditorState, EditorSelection, Compartment }, pure, initialLang, palette] = await Promise.all([
             import('codemirror'),
             import('@codemirror/state'),
             pureLib(),
             languageExtension(language).catch(() => []),
+            syntaxTheme === 'vscode' ? vscodeHighlight().catch(() => []) : Promise.resolve([]),
         ]);
         if (destroyed) return;
 
@@ -213,6 +245,7 @@
                     comps.lint.of([]),
                     comps.complete.of(completionOn ? completionExt : []),
                     theme,
+                    palette,
                     comps.extra.of(extensions ?? []),
                     EditorView.updateListener.of((u) => {
                         if (u.docChanged) {
