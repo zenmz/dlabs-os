@@ -32,7 +32,7 @@ fn test_render_shell_html_matches_blade_template() {
     assert!(html.contains("<title>DLabsOS</title>"));
     assert!(html.contains("<link rel=\"icon\" href=\"/favicon.ico?v=2026071901\" sizes=\"48x48\" type=\"image/x-icon\">"));
     assert!(html.contains("<body class=\"desktop-body\">"));
-    assert!(html.contains(r#"<script>window.__DLABS_BOOT__ = {"onboarded":true,"lockEnabled":false,"idleMinutes":0,"pinLength":6,"displayName":"zen","locale":"en","reverb":null};</script>"#));
+    assert!(html.contains(r#"<script>window.__DLABS_BOOT__ = {"onboarded":true,"featureTourSeen":false,"lockEnabled":false,"idleMinutes":0,"pinLength":6,"displayName":"zen","locale":"en","reverb":null};</script>"#));
     assert!(html.contains("<div id=\"desktop\"></div>"));
 }
 

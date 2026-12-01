@@ -79,6 +79,9 @@ Found while planning; these are faked or missing in the Rust port today, outside
 - **Verify:** `git -C ../core-ori/core log --oneline e3b808c..origin/main`, `git -C plugins/X log --oneline <head>..origin/main` are empty or covered by tasks.
 
 ### S0.2 Green baseline
-- **Status:** todo
+- **Status:** done (2026-12-01). `cargo test --workspace --no-fail-fast` ran for ~23 minutes; the only red target was
+  `dlabs-http --test shell_test`, whose expected `__DLABS_BOOT__` JSON predated the `featureTourSeen` field — the test
+  now matches the payload. Every other target passed. `pnpm build`, `pnpm test:js` (1223 pass), and the four package
+  suites (DCode, DSpec, DProject, DVault) are green.
 - **Change:** start from a passing tree: core `e05c686` or later.
 - **Verify:** `cargo test --workspace --no-fail-fast`, `pnpm build`, `pnpm test:js`, and `cargo test --manifest-path plugins/X/Cargo.toml` for DCode, DSpec, DProject, DVault.
