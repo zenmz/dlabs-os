@@ -774,3 +774,64 @@ async fn ai_settings_round_trip_and_validation_through_the_guest() {
     assert_eq!(status, 422, "{body}");
     assert_eq!(body["key"], "dcode::ai.models_failed");
 }
+
+#[tokio::test]
+async fn ai_skills_menu_and_unknown_picks_through_the_guest() {
+    let (app, _temp, _manager) = setup_app().await;
+    let call = |app: axum::Router, method: &str, uri: &str, body: Option<serde_json::Value>| {
+        let request = axum::http::Request::builder().method(method).uri(uri);
+        let request = match body {
+            Some(body) => request.header("content-type", "application/json").body(axum::body::Body::from(body.to_string())),
+            None => request.body(axum::body::Body::empty()),
+        };
+        let request = request.unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+        }
+    };
+
+    let (status, body) = call(app.clone(), "GET", "/api/plugins/dcode/ai/skills", None).await;
+    assert_eq!(status, 200, "{body}");
+    let ids: Vec<&str> = body["skills"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"plan") && ids.contains(&"debug"), "{ids:?}");
+    assert!(!ids.contains(&"caveman") && !ids.contains(&"ponytail"), "always-on skills stay out of the menu");
+    let mut sorted = ids.clone();
+    sorted.sort();
+    assert_eq!(ids, sorted);
+    for skill in body["skills"].as_array().unwrap() {
+        assert!(!skill["description"].as_str().unwrap().is_empty());
+    }
+
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dcode/ai/run",
+        Some(serde_json::json!({"skills": [{"id": "nope"}]})),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "dcode::ai.skill_unknown");
+
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dcode/ai/run",
+        Some(serde_json::json!({"skills": [{"id": "caveman"}]})),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "dcode::ai.skill_unknown", "an always-on skill is not a valid pick");
+
+    let (status, body) = call(
+        app,
+        "POST",
+        "/api/plugins/dcode/ai/run",
+        Some(serde_json::json!({"skills": (0..11).map(|_| serde_json::json!({"id": "plan"})).collect::<Vec<_>>()})),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "invalid_skills");
+}

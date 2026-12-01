@@ -176,7 +176,10 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   - `cargo test -p dlabs-core`
 
 ### S5.6 DCode AI skills: catalogue, `/` menu, always-on preamble, shipping `skills/**`
-- **Status:** done. DCode `36602ac`: `build.rs` embeds `skills/**` (frontmatter parsed, supporting documents inlined), `/ai/skills` lists the 17 `once` skills for the `/` menu, and `/ai/run` answers the preamble — caveman and ponytail always, the picked ones unless the session resumes.
+- **Status:** done. DCode `36602ac`: `build.rs` embeds `skills/**` (frontmatter parsed, supporting documents inlined), `/ai/skills` lists the `once` skills for the `/` menu, and `/ai/run` answers the preamble — caveman and ponytail always, the picked ones unless the session resumes.
+  - Tests (2026-12-01): the parser and directory scan moved to `src/skills_parse.rs`, shared by `build.rs` and `Tests/skills_test.rs` (tempdir rules, every shipped skill parses, menu is `once`-only and sorted, always-on order and resume skip, XML-escaping including `'`). Route cases: `ai_skills_menu_and_unknown_picks_through_the_guest` (menu shape, 422 `dcode::ai.skill_unknown` for an unknown or `always` id, 422 `invalid_skills` over 10 picks).
+  - `/`-pick validation now runs before the runtime lookup, so a bad pick is a 422 even when the agent runtime is down.
+  - Deviation kept: skills travel embedded (supporting documents inlined) instead of an absolute package-folder path, because the guest has no package file scope; `DLABS_PACKAGE_DIR` and the `files` scope were not added.
 - **Upstream:** fa3d5ec: `Support/Ai/AiSkills.php`, `AiController::skills`/`run`, `skills/**` (19 skill folders plus `THIRD_PARTY_LICENSES.md`; `execute-plan/scripts/*` and `subagent-dev/scripts/*` are executables), `Tests/Feature/AiSkillsTest.php`.
 - **Rust target:** `plugins/DCode/skills/**` (copied), `plugins/DCode/src/skills.rs` (new), `src/routes.rs`, `crates/dlabs-plugin-host/src/installer.rs:1069`, `crates/dlabs-plugin-host/src/state.rs:222` (new scope), `plugins/DCode/manifest.json` (`files` permission).
 - **Change:**
