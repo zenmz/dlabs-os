@@ -54,11 +54,11 @@
 
 ## Baseline
 
-Updated after R0.3 (`2026-12-02`, `pnpm -s parity --all --json`):
+Updated after R2a (`2026-12-02`, `pnpm -s parity --all --json`):
 
 | Package | Equal | Differs | Upstream-only | Local-only | Manifest keys | Missing routes | Stubs |
 |---|---|---|---|---|---|---|---|
-| DCode | 31 | 23 | 6 | 1 | version | 5 | 20 |
+| DCode | 33 | 21 | 6 | 1 | version | 5 | 20 |
 | DProject | 131 | 46 | 14 | 0 | none | 3 | 36 |
 | DNote | 6 | 7 | 9 | 0 | version, description | 10 | 0 |
 | DSpec | 132 | 3 | 0 | 0 | version, i18n | 0 | 0 |
