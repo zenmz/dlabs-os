@@ -3,9 +3,10 @@
 ## R0 - Tooling and baseline
 
 ### R0.1 Refresh upstream and confirm the refs
-- **Status:** todo
+- **Status:** done
+- **Done:** DCode (`ed32e6d`), DNote (`376a6e7`), DProject (`79f6485`), and DSpec (`0763e5f`) match the README table. `../core-ori/core` moved from `5489788d` to `6930ad55`: PR #17 (`ebd306e6`, `84c72d1c`, `aa9a40ec` — system-settings role lookup & trusted `protected` flag) is tracked as `K9` in [50-core-packages](50-core-packages.md); PR #18 (`5c72eb54` — Windows native PHP/Python/drunnerd installer and `core:plugin-release`) has no package/kernel UI parity target.
 - **Change:** `git -C ../core-ori/core pull --ff-only`; `git -C plugins/DCode fetch upstream`; `git -C plugins/DNote fetch upstream`; `git -C plugins/DProject fetch origin`; `git -C plugins/DSpec fetch origin`. Compare heads with the README table. For each new upstream commit add a task to the matching area file (same fields as the others) before porting anything.
-- **Verify:** `git -C plugins/DCode log --oneline ed32e6d..upstream/main`, `git -C plugins/DNote log --oneline 376a6e7..upstream/main`, `git -C plugins/DProject log --oneline 79f6485..origin/main`, `git -C plugins/DSpec log --oneline 0763e5f..origin/main`, `git -C ../core-ori/core log --oneline 5489788d..main` are empty or covered by new tasks.
+- **Verify:** `git -C plugins/DCode log --oneline ed32e6d..upstream/main`, `git -C plugins/DNote log --oneline 376a6e7..upstream/main`, `git -C plugins/DProject log --oneline 79f6485..origin/main`, `git -C plugins/DSpec log --oneline 0763e5f..origin/main`, `git -C ../core-ori/core log --oneline 6930ad55..main` are empty or covered by new tasks.
 
 ### R0.2 Parity script and allowlist
 - **Status:** todo

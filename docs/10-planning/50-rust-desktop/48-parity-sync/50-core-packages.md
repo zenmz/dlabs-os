@@ -1,8 +1,8 @@
 # R5: kernel UI and packages built into core (K, CH, MK, CA, W)
 
-Upstream: `../core-ori/core` `main` (`5489788d`), range `6328ae0..5489788d`. List a package's commits with `git -C ../core-ori/core log --no-merges --oneline 6328ae0..5489788d -- <path>`. Commits that only move settings into the upstream settings store (`012bc328`, `c6cbe86e`, `27bd593f`, `25384484`, `2ad4c838`, `b1e193cc`, `3b0b51c6`, `48e64c0c`, `1fd2ce89`, `70b5a76c`, `1ba05d70`, `f8e737ff`, `730d3d2e`, `17ba7e1f`, `633210ab`, `a9ca8c99`, `f183a2d5`, `1bb09c5f`) belong to the foundation ([60](60-dsystem-foundation.md)); here only their user-visible effect counts (a setting a package reads must exist in the Rust package settings with the same key).
+Upstream: `../core-ori/core` `main` (`6930ad55`), range `6328ae0..6930ad55`. List a package's commits with `git -C ../core-ori/core log --no-merges --oneline 6328ae0..6930ad55 -- <path>`. Commits that only move settings into the upstream settings store (`012bc328`, `c6cbe86e`, `27bd593f`, `25384484`, `2ad4c838`, `b1e193cc`, `3b0b51c6`, `48e64c0c`, `1fd2ce89`, `70b5a76c`, `1ba05d70`, `f8e737ff`, `730d3d2e`, `17ba7e1f`, `633210ab`, `a9ca8c99`, `f183a2d5`, `1bb09c5f`) belong to the foundation ([60](60-dsystem-foundation.md)); here only their user-visible effect counts (a setting a package reads must exist in the Rust package settings with the same key).
 
-Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 5489788d -- <file> > /tmp/p.diff && git apply --check /tmp/p.diff && git apply /tmp/p.diff`; a failing check is a manual merge that keeps the Rust-only code (runtime widget loading in `Desktop.svelte`, the Tauri shims, `public/build` paths). Kernel catalogs: `resources/js/kernel/lang/{en,id}.json`; server catalogs: `crates/dlabs-i18n/catalogs/{en,id}.json`. Verify kernel work with `pnpm build`, `pnpm test:js`, and screenshots in the dev app.
+Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <file> > /tmp/p.diff && git apply --check /tmp/p.diff && git apply /tmp/p.diff`; a failing check is a manual merge that keeps the Rust-only code (runtime widget loading in `Desktop.svelte`, the Tauri shims, `public/build` paths). Kernel catalogs: `resources/js/kernel/lang/{en,id}.json`; server catalogs: `crates/dlabs-i18n/catalogs/{en,id}.json`. Verify kernel work with `pnpm build`, `pnpm test:js`, and screenshots in the dev app.
 
 ## Kernel desktop UI
 
@@ -53,9 +53,16 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 5489788d -- <fil
 - **Rust target:** `package.json`, `pnpm-lock.yaml` (pnpm here, not npm), `vite.config.js`.
 - **Verify:** `pnpm install`, `pnpm build` (no network font request in the built CSS), `pnpm test:js`.
 
-### K9 Kernel convergence
+### K9 System-settings package lookup by role instead of slug
 - **Status:** todo
-- **Depends on:** K1-K8, SY tasks that D-R1 approves.
+- **Upstream:** `ebd306e6`, `84c72d1c`, `aa9a40ec` (`da2f7d28` PR #17): `Desktop.svelte`, `Launchpad.svelte`, `lib/systemOperation.js` + `__tests__/systemOperation.test.js`, `DockOrder`, `PluginManager`, `tests/Feature/Packages/SystemSettingsRoleTest.php`, `plugins/DSystem/Tests/Feature/InspectPackageTest.php`.
+- **Rust target:** `crates/dlabs-http` (`DockOrder` pinned slugs, `PluginManager` trusted `protected` flag for in-tree vs external packages, picking lowest-slug protected `role: "system-settings"` package), kernel files above.
+- **Tests to port:** `SystemSettingsRoleTest.php`, `DockOrderControllerTest.php` hunks, `systemOperation.test.js` lowest-slug case.
+- **Verify:** `cargo test -p dlabs-http`; `node --test resources/js/kernel/lib/__tests__/systemOperation.test.js`; `pnpm build`.
+
+### K10 Kernel convergence
+- **Status:** todo
+- **Depends on:** K1-K9, SY tasks that D-R1 approves.
 - **Change:** walk every remaining `resources/js` and `resources/css` difference from `pnpm parity --package kernel`; apply or allowlist with the Rust reason (runtime widget loader, Tauri notification shim, `externalPackages.mjs` which is a Laravel/Vite build step the Rust runtime loader replaces).
 - **Verify:** `pnpm parity --package kernel` exits 0; `pnpm build`; `pnpm test:js`.
 

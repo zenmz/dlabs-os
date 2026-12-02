@@ -2,11 +2,11 @@
 
 Make the Rust port of DCode, DProject, DNote and DSpec, and of the packages built into core (DCalendar, DChat, DMarket, DNotify, DSystem; widgets AiChat, AiUsage, Battery, DCalendar, Greeting, Metrics, NotifyBell), behave and look the same as upstream at the refs below. The executor is Antigravity (`agy`), one task per commit, started with the prompt in [the executor section](#executor-antigravity). Read this file first, then the area file of the task you take.
 
-## Upstream refs (pulled 2026-12-01)
+## Upstream refs (pulled 2026-12-02)
 
 | Repo | Rust checkout | Upstream ref | Head | Last ported | Not yet in Rust |
 |---|---|---|---|---|---|
-| core | `.` (branch `dev`) | `../core-ori/core` `main` | `5489788d` | `6328ae0` (S1.15) | 374 commits, 873 files; package-relevant subsets in [50](50-core-packages.md) and [60](60-dsystem-foundation.md) |
+| core | `.` (branch `dev`) | `../core-ori/core` `main` | `6930ad55` | `6328ae0` (S1.15) | 382 commits; package-relevant subsets in [50](50-core-packages.md) and [60](60-dsystem-foundation.md) |
 | DCode | `plugins/DCode` | remote `upstream` (`git.dlabs.id/dlabs-os/DCode`, push disabled) `upstream/main` | `ed32e6d` | `d953679` (S5.13) | 11 commits + frontend drift from S5.x ([20](20-dcode.md)) |
 | DProject | `plugins/DProject` | remote `origin` `origin/main` | `79f6485` | `8211a5c` (S7.x, S9.1) | 22 commits + 36 stubbed routes ([30](30-dproject.md)) |
 | DNote | `plugins/DNote` | remote `upstream` (`git.dlabs.id/dlabs-os/DNote`, push disabled) `upstream/main` | `376a6e7` | `e62d6d5` | 4 commits: teamspaces, Yjs co-editing, P2P images ([40](40-dnote-dspec.md)) |
@@ -44,7 +44,7 @@ Why the tree check and not commit memory: S5.7 is marked done for "centered proj
 | [20-dcode](20-dcode.md) | DC0-DC9 | Stub handlers, centered project switcher, nested git repos, inline completion, tasks on DCode AI engines and workflow board, AI settings, models, full frontend convergence |
 | [30-dproject](30-dproject.md) | DP0-DP7 | Stub handlers, sharing over P2P docs, authors, inbox, comment sync, catch-up and syncing state, themed dropdowns, DCode dependency mirror |
 | [40-dnote-dspec](40-dnote-dspec.md) | DN0-DN4, DS1-DS2 | DNote teamspaces, Yjs co-editing, P2P images, title; DSpec member display name and SRS docs |
-| [50-core-packages](50-core-packages.md) | K1-K9, CH1-CH6, MK1-MK2, CA1, W1-W5 | Kernel desktop UI and i18n, DChat calls/meetings/files, DMarket, DCalendar, widgets AiChat/AiUsage/Battery/Metrics/Greeting |
+| [50-core-packages](50-core-packages.md) | K1-K10, CH1-CH6, MK1-MK2, CA1, W1-W5 | Kernel desktop UI and i18n, DChat calls/meetings/files, DMarket, DCalendar, widgets AiChat/AiUsage/Battery/Metrics/Greeting |
 | [60-dsystem-foundation](60-dsystem-foundation.md) | SY1-SY7 | DSystem Appearance, settings, system operations, update dialog, encryption, safe mode; gated on D-R1 |
 
 ## Waves
@@ -57,7 +57,7 @@ Why the tree check and not commit memory: S5.7 is marked done for "centered proj
 | R2 | DC0, DC2-DC9 | DCode backend honesty first, then features, then full frontend convergence |
 | R3 | DP0-DP7 | DProject stubs, then the 22 commits |
 | R4 | DN0-DN4, DS1-DS2 | DNote teamspaces need R1.1; DSpec is small |
-| R5 | K1-K9, CH1-CH6, MK1-MK2, CA1, W1-W5 | Built-in packages and kernel UI |
+| R5 | K1-K10, CH1-CH6, MK1-MK2, CA1, W1-W5 | Built-in packages and kernel UI |
 | R6 | SY1-SY7 | Only the parts D-R1 approves |
 
 ## Decisions the owner must make
