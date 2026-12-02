@@ -61,7 +61,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** `cargo test -p dlabs-agent models`; `GET /api/plugins/dcode/ai/models` lists Claude models with versions.
 
 ### DC7 Mission Control caption wraps, oversized scene scrolls
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `2b2c0a9`: `layouts/MissionControlLayout.svelte`.
 - **Change:** copy the file.
 - **Verify:** parity clean for the file.
