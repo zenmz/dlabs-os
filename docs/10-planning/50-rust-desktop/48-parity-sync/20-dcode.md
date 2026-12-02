@@ -30,7 +30,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** parity clean for the listed frontend files and route `GET /git/repos` present; Git page screenshot in `/Users/zen/Dlabs/DApps/core` (core repo with nested `plugins/*` repos) showing the repo picker.
 
 ### DC3 Inline ghost-text completion and Cmd/Ctrl+K inline edit
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `b2a882e`: `Support/Ai/AiCompletion.php`, `AiController::{complete,inlineEdit}`, routes `POST /ai/complete`, `POST /ai/inline-edit`, `Support/Ai/AiSettings.php` (inline keys), `AiEngines.php`; frontend `lib/inlineCompletion.js`, `lib/inlineCompletionLogic.js` (+ test), `components/FileViewer.svelte`, `components/AiSettingsDialog.svelte`, `layouts/ExplorerLayout.svelte`, `App.svelte`, `api.js`.
 - **Rust target:** `src/routes_ai.rs`, `src/agent.rs` (engine call through the same agent runtime path as AI chat, `crates/dlabs-agent`), settings in the guest settings table.
 - **Change:** port the prompt building, truncation, debounce contract and response shape of `AiCompletion`. When the selected engine cannot answer, return upstream's `EngineUnavailable` shape, never an empty suggestion that looks like success.
