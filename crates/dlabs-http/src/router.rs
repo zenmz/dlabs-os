@@ -371,8 +371,10 @@ pub fn create_app(state: AppState) -> Router {
             "/api/greeting/quip/refresh",
             post(preferences::refresh_greeting_quip),
         )
-        // Metrics widget
+        // Metrics, battery & AI usage widgets
         .route("/api/metrics/info", get(preferences::get_metrics_info))
+        .route("/api/battery", get(preferences::get_battery_info))
+        .route("/api/ai-usage", get(preferences::get_ai_usage_info))
         // Lock & PIN
         .route("/api/lock/status", get(lock::get_status))
         .route(

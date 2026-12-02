@@ -45,13 +45,13 @@
 - **Verify:** `cargo test -p dlabs-plugin-host`, `cargo test -p dlabs-p2p doc`.
 
 ### R1.2 Host readers for battery and AI usage
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `widgets/Battery/Readers/{Mac,Linux,Windows}BatteryReader.php`, `Support/Plist.php`, `Tests/Feature/BatteryTest.php` + `fixtures/ioreg-battery.xml`; `widgets/AiUsage/Readers/{Claude,Codex,Antigravity,OpenCode}Reader.php`, `Services/UsageAggregator.php`, `Support/UsagePaths.php`, `Tests/Feature/AiUsageTest.php` (commits `af6832c4`, `bdc34d32`).
 - **Rust target:** `crates/dlabs-metrics` (battery: `ioreg -rn AppleSmartBattery -a` on macOS, `/sys/class/power_supply` on Linux, WMI `Win32_Battery` on Windows) and a new `crates/dlabs-metrics/src/ai_usage.rs` (or `crates/dlabs-agent` if the paths live there); core routes in `crates/dlabs-http/src/router.rs` next to `/api/metrics/info`, at the upstream paths and shapes.
 - **Change:** port each reader with its parsing; the AI usage reader reads only the exact upstream paths (D-R3). Unknown or missing data is `null` with a `reason`, never a made-up number.
 - **Tests to port:** `BatteryTest` (use the `ioreg-battery.xml` fixture), `AiUsageTest` per provider with fixture files in a temp home.
 - **Depends on:** D-R3. Blocks W2, W3.
-- **Verify:** `cargo test -p dlabs-metrics`, `cargo test -p dlabs-http --test <new test>`.
+- **Verify:** `cargo test -p dlabs-metrics`, `cargo test -p dlabs-http --test battery_ai_usage_test`.
 
 ## Baseline
 

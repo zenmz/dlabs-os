@@ -18,6 +18,7 @@ dlabs-db = { workspace = true }
 dlabs-crypt = { workspace = true }
 dlabs-i18n = { workspace = true }
 dlabs-jobs = { workspace = true }
+dlabs-metrics = { workspace = true }
 dlabs-events = { workspace = true }
 dlabs-mcp = { workspace = true }
 async-trait = { workspace = true }

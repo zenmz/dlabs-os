@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Helper to get a raw string setting from SQLite.
 pub async fn get_setting_raw(pool: &DbPool, key: &str) -> Option<String> {
@@ -994,8 +995,25 @@ fn greeting_prompt(name: &str, day: chrono::NaiveDate) -> String {
 }
 
 // ==========================================
-// Metrics Info
+// Metrics, Battery & AI Usage Info
 // ==========================================
+
+static BATTERY_SERVICE: OnceLock<dlabs_metrics::battery::BatteryService> = OnceLock::new();
+static AI_USAGE_AGGREGATOR: OnceLock<dlabs_metrics::ai_usage::UsageAggregator> = OnceLock::new();
+
+#[derive(Debug, Deserialize)]
+pub struct RefreshQuery {
+    pub refresh: Option<String>,
+}
+
+impl RefreshQuery {
+    fn is_refresh(&self) -> bool {
+        matches!(
+            self.refresh.as_deref().map(str::trim),
+            Some("1" | "true" | "TRUE" | "yes" | "on")
+        )
+    }
+}
 
 pub async fn get_metrics_info(State(state): State<AppState>) -> Response {
     let base = std::env::var("METRICS_DAEMON_BASE_PUBLIC")
@@ -1005,4 +1023,25 @@ pub async fn get_metrics_info(State(state): State<AppState>) -> Response {
         Json(json!({ "daemon_base": base.trim_end_matches('/') })),
     )
         .into_response()
+}
+
+pub async fn get_battery_info(Query(query): Query<RefreshQuery>) -> Response {
+    let service = BATTERY_SERVICE.get_or_init(Default::default);
+    let snapshot = service.snapshot(query.is_refresh()).await;
+    (StatusCode::OK, Json(snapshot)).into_response()
+}
+
+pub async fn get_ai_usage_info(
+    State(state): State<AppState>,
+    Query(query): Query<RefreshQuery>,
+) -> Response {
+    let selected = match state.pool().await {
+        Some(pool) => get_setting_json::<Vec<String>>(&pool, "pkg:ai-usage:providers").await,
+        None => None,
+    };
+    let aggregator = AI_USAGE_AGGREGATOR.get_or_init(Default::default);
+    let snapshot = aggregator
+        .snapshot(selected.as_deref(), query.is_refresh())
+        .await;
+    (StatusCode::OK, Json(snapshot)).into_response()
 }

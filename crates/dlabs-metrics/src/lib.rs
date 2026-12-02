@@ -4,6 +4,8 @@
 //! subscriber is connected, the top processes. Keeps an in-memory ring buffer, persists
 //! per-window averages and peaks plus threshold events to SQLite, and streams over SSE.
 
+pub mod ai_usage;
+pub mod battery;
 pub mod collector;
 pub mod config;
 pub mod net;

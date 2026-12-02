@@ -74,6 +74,13 @@ export function unmountSurface(surfaceId) { /* unmount stored instance */ }
 
 Widget→core dependencies are fine; core has zero dependency on widgets (delete `widgets/{Name}` → core still boots).
 
+### Host widget routes (`dlabs-http` + `dlabs-metrics`)
+
+Native Rust readers back host widgets that probe OS hardware or local CLI credentials directly:
+
+- `GET /api/battery[?refresh=1]` (`crates/dlabs-metrics/src/battery.rs`, `crates/dlabs-http/src/preferences.rs`): reads `ioreg` (macOS), `/sys/class/power_supply` (Linux), or `Win32_Battery` / ACPI WMI via PowerShell (Windows), normalizes watts/health/state/times with a 5 s cache, and returns `present: false` with `error` on failure instead of fabricated numbers.
+- `GET /api/ai-usage[?refresh=1]` (`crates/dlabs-metrics/src/ai_usage.rs`, `crates/dlabs-http/src/preferences.rs`): probes installed/enabled CLI providers (`claude`, `codex`, `antigravity`, `opencode`) using read-only credential paths filtered by `pkg:ai-usage:providers` (`settings` table), with a 60 s cache keyed per enabled provider set.
+
 ## Manifest `license` (optional)
 
 Same as [plugins](10-plugins.md#manifest-field-license-optional-informational-only). No loader enforcement yet (`widgetLoader.js` reads only `slug/name/surfaces/apiBase`); backend routes may use middleware `RequireLicense` (alias `license`).

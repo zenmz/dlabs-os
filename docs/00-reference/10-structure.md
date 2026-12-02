@@ -25,7 +25,7 @@ Repository layout for DLabsOS 1.0 (pure Rust core).
 │   ├── dlabs-keyvault/      # Key custody, machine identification, and security envelopes
 │   ├── dlabs-licensing/     # Trust chain validation, offline licensing, and trial gates
 │   ├── dlabs-mcp/           # Model Context Protocol server tools and adapters
-│   ├── dlabs-metrics/       # In-process system metrics sampling and SSE telemetry
+│   ├── dlabs-metrics/       # In-process system metrics sampling, SSE telemetry, battery & AI usage host readers
 │   ├── dlabs-p2p/           # Embedded libp2p/iroh node, mailbox, and presence
 │   ├── dlabs-plugin-host/   # wasmtime WebAssembly package execution and capability gates
 │   ├── dlabs-plugin-sdk/    # Rust SDK and WIT macros for building plugin guests

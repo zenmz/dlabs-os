@@ -1903,6 +1903,7 @@ dependencies = [
  "dlabs-keyvault",
  "dlabs-licensing",
  "dlabs-mcp",
+ "dlabs-metrics",
  "dlabs-p2p",
  "dlabs-plugin-host",
  "dlabs-plugin-sdk",
@@ -2020,7 +2021,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
+ "directories",
  "futures-util",
  "libc",
  "reqwest 0.12.28",
@@ -2035,6 +2038,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
