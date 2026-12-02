@@ -47,7 +47,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** parity clean for the listed files; `cargo test -p dlabs-agent`, DCode tests; live: create two dependent tasks, the board draws one arrow and runs the first on Antigravity.
 
 ### DC5 AI settings in titled sections; reload keeps the last opened project
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `fdd57fd`, `ee291e4`: `components/AiSettingsDialog.svelte`, `OpenProjectController` (last opened project survives reload), `Tests/Feature/WorkbenchStateControllerTest.php`.
 - **Rust target:** `frontend/components/AiSettingsDialog.svelte`, `src/routes_state.rs`.
 - **Verify:** parity clean for `AiSettingsDialog.svelte`; reload the workspace with project B active, DCode reopens on B.
