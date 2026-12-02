@@ -23,7 +23,7 @@
 - **Verify:** `node --test scripts/parity/__tests__/check.test.js`; `pnpm parity --package DCode` lists `frontend/App.svelte` as `differs` and `GET /git/repos` as missing.
 
 ### R0.3 Baseline report
-- **Status:** todo
+- **Status:** done
 - **Depends on:** R0.2
 - **Change:** run `pnpm parity --all --json > /tmp/parity.json` and write the per-package counts (frontend differs/upstream-only, manifest keys, missing routes, stubs) into a table at the end of this file under **Baseline**. Update the table at the end of every wave.
 - **Verify:** the table exists and its DCode row shows the 20 stubs listed in the README.
@@ -54,4 +54,24 @@
 
 ## Baseline
 
-Filled by R0.3.
+Updated after R0.3 (`2026-12-02`, `pnpm -s parity --all --json`):
+
+| Package | Equal | Differs | Upstream-only | Local-only | Manifest keys | Missing routes | Stubs |
+|---|---|---|---|---|---|---|---|
+| DCode | 31 | 23 | 6 | 1 | version | 5 | 20 |
+| DProject | 131 | 46 | 14 | 0 | none | 3 | 36 |
+| DNote | 6 | 7 | 9 | 0 | version, description | 10 | 0 |
+| DSpec | 132 | 3 | 0 | 0 | version, i18n | 0 | 0 |
+| DCalendar | 18 | 1 | 0 | 0 | settings | 0 | 0 |
+| DChat | 54 | 49 | 35 | 0 | none | 1 | 0 |
+| DMarket | 12 | 13 | 0 | 0 | settings | 24 | 1 |
+| DNotify | 6 | 0 | 0 | 0 | none | - | 0 |
+| DSystem | 9 | 5 | 17 | 0 | role | 3 | 0 |
+| AiChat | 15 | 3 | 0 | 0 | settings | 0 | 0 |
+| AiUsage | 0 | 0 | 8 | 0 | name, version, description, settings, i18n, surfaces | 1 | 0 |
+| Battery | 0 | 0 | 7 | 0 | name, version, description, i18n, surfaces | 1 | 0 |
+| DCalendarWidget | 6 | 0 | 0 | 0 | none | - | 0 |
+| Greeting | 3 | 1 | 0 | 0 | settings | 0 | 0 |
+| Metrics | 3 | 5 | 0 | 0 | settings | 0 | 0 |
+| NotifyBell | 4 | 0 | 0 | 0 | none | - | 0 |
+| kernel | 213 | 46 | 19 | 16 | - | - | - |
