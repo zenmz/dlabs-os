@@ -253,3 +253,16 @@ fn test_code_workbench_and_project_tracker_extension_contracts() {
     let deserialized_tp: TrackerProject = serde_json::from_str(&tp_json).unwrap();
     assert_eq!(tracker_proj, deserialized_tp);
 }
+
+#[test]
+fn test_p2p_doc_sdk_api_surface() {
+    use dlabs_plugin_sdk::capabilities::p2p::doc;
+
+    let peers = vec!["peer-a".to_string()];
+    assert_eq!(doc::join("topic-1", &peers), Err("p2p-unavailable".to_string()));
+    assert_eq!(doc::put("topic-1", "k", "v"), Err("p2p-unavailable".to_string()));
+    let entries = vec![("k1".to_string(), "v1".to_string())];
+    assert_eq!(doc::put_many("topic-1", &entries), Err("p2p-unavailable".to_string()));
+    assert_eq!(doc::delete("topic-1", "k"), Err("p2p-unavailable".to_string()));
+    assert_eq!(doc::entries("topic-1"), Err("p2p-unavailable".to_string()));
+}

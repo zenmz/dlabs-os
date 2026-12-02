@@ -537,6 +537,9 @@ pub async fn uninstall_package(
         Ok(report) => {
             if let Some(manager) = &state.plugin_manager {
                 manager.unload_package(&report.slug).await;
+                let _ = manager.drop_doc_topics(&report.slug).await;
+            } else if let Some(pool) = state.pool().await.as_ref() {
+                let _ = dlabs_plugin_host::capabilities::p2p::drop_doc_topics_in_db(pool.inner(), &report.slug).await;
             }
             publish_plugin_changed(&state, &report.slug, "uninstalled").await;
             state.package_refresh.notify_one();

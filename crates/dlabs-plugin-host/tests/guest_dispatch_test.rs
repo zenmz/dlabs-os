@@ -200,3 +200,108 @@ async fn delayed_guest_job_runs_through_run_job() {
     pool.stop();
     assert_eq!(statuses, ("completed".to_string(), "failed".to_string()));
 }
+
+async fn start_p2p(base: &std::path::Path) -> Arc<dlabs_p2p::P2pHandle> {
+    let dir = base.join("p2p");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.json");
+    std::fs::write(&config_path, br#"{"relay_mode":"disabled"}"#).unwrap();
+    let config = dlabs_p2p::P2pConfig::new("127.0.0.1:0".parse().unwrap(), dir.join("identity.key"), config_path);
+    Arc::new(dlabs_p2p::P2pNode::start(config).await.unwrap())
+}
+
+fn change_frame(topic: &str, key: &str, value: &str) -> Value {
+    json!({
+        "type": "change",
+        "topic": topic,
+        "key": key,
+        "value": value,
+    })
+}
+
+#[tokio::test]
+async fn doc_join_routes_change_only_to_owner_and_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("core.sqlite");
+    let core = dlabs_db::DbPool::connect(&db_path).await.unwrap();
+    let p2p = start_p2p(dir.path()).await;
+    let bus = Arc::new(EventBus::default());
+
+    let services = Arc::new(PluginHostServices {
+        base_packages_dir: dir.path().join("packages"),
+        event_bus: bus.clone(),
+        p2p: Some(p2p.clone()),
+        ..Default::default()
+    });
+    let engine = Arc::new(HostEngine::new().unwrap());
+    let cache = Arc::new(CompileCache::new(dir.path().join("cache")));
+    let manager = Arc::new(PluginHostManager::with_services(engine.clone(), cache.clone(), services));
+    manager.set_core_db(core.inner().clone()).await.unwrap();
+
+    load(&manager, "owner", with_p2p(&[])).await;
+    load(&manager, "bystander", with_p2p(&[])).await;
+    load(&manager, "nop2p", PackagePermissions::default()).await;
+
+    let topic_a = "aa".repeat(32);
+    let unjoined_topic = "bb".repeat(32);
+
+    // Permission check: p2p=false is refused.
+    let denied_req = axum::extract::Request::builder()
+        .method("GET")
+        .uri(format!("/nop2p/cap/p2p-doc?action=join&topic={topic_a}"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let denied_resp = manager.dispatch_http("nop2p", denied_req).await;
+    let denied_json: Value = serde_json::from_slice(&to_bytes(denied_resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(denied_json["error"], "permission-denied: p2p");
+
+    // Full doc round trip through the guest (join -> put -> put_many -> delete -> entries).
+    let rt_req = axum::extract::Request::builder()
+        .method("GET")
+        .uri(format!("/owner/cap/p2p-doc?action=roundtrip&topic={topic_a}"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let rt_resp = manager.dispatch_http("owner", rt_req).await;
+    let rt_json: Value = serde_json::from_slice(&to_bytes(rt_resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(rt_json["status"], "ok", "unexpected response: {rt_json}");
+    assert_eq!(rt_json["entries"], json!([["a", "1"], ["c", "3"]]));
+
+    // Change frames on topic-a reach only `owner`; unjoined topics reach nobody.
+    let mut rx = bus.subscribe::<CustomEvent>().await;
+    let cf = change_frame(&topic_a, "a", "1");
+    assert_eq!(manager.dispatch_p2p_frame(&cf).await, Ok(1));
+    let seen = collect(&mut rx, Duration::from_millis(500)).await;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, "owner.event-seen");
+    assert_eq!(seen[0].1["name"], P2P_INBOUND_EVENT);
+    let delivered: Value = serde_json::from_str(seen[0].1["payload"].as_str().unwrap()).unwrap();
+    assert_eq!(delivered, cf);
+
+    assert_eq!(manager.dispatch_p2p_frame(&change_frame(&unjoined_topic, "k", "v")).await, Ok(0));
+    assert!(collect(&mut rx, Duration::from_millis(300)).await.is_empty());
+
+    // Simulate host restart on the same core SQLite database.
+    drop(manager);
+    drop(core);
+    let core2 = dlabs_db::DbPool::connect(&db_path).await.unwrap();
+    let bus2 = Arc::new(EventBus::default());
+    let services2 = Arc::new(PluginHostServices {
+        base_packages_dir: dir.path().join("packages"),
+        event_bus: bus2.clone(),
+        p2p: Some(p2p.clone()),
+        ..Default::default()
+    });
+    let manager2 = Arc::new(PluginHostManager::with_services(engine, cache, services2));
+    manager2.set_core_db(core2.inner().clone()).await.unwrap();
+    load(&manager2, "owner", with_p2p(&[])).await;
+    load(&manager2, "bystander", with_p2p(&[])).await;
+
+    let mut rx2 = bus2.subscribe::<CustomEvent>().await;
+    assert_eq!(manager2.dispatch_p2p_frame(&cf).await, Ok(1));
+    let seen2 = collect(&mut rx2, Duration::from_millis(500)).await;
+    assert_eq!(seen2.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["owner.event-seen"]);
+
+    // Uninstalling drops the package's topic ownership rows.
+    manager2.drop_doc_topics("owner").await.unwrap();
+    assert_eq!(manager2.dispatch_p2p_frame(&cf).await, Ok(0));
+}

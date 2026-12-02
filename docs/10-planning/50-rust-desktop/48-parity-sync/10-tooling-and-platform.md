@@ -31,7 +31,8 @@
 ## R1 - Platform prerequisites
 
 ### R1.1 P2P topic docs reach the package that joined them
-- **Status:** todo
+- **Status:** done
+- **Done:** added `doc-join`, `doc-delete`, `doc-put-many` (chunked at 100 entries), and `doc-entries` to `p2p.wit`, `dlabs-plugin-sdk`, and `dlabs-plugin-host` (gated by `permissions.p2p`); persisted `topic -> slug` in `p2p_doc_topics` (`0004_p2p_doc_topics.sql`, cleaned up on uninstall); updated `dispatch_p2p_frame` and `P2pInbound` to deliver `type: "change"` frames to the joining owner with replay on guest failure.
 - **Upstream:** `../core-ori/core` `app/Services/P2pService.php` (`docJoin`, `docPut`, `docPutMany`, `docDelete`, `docEntries`), `app/Events/P2pInboundEvent.php` (doc `change` payload `{type:"change", topic, key, value}`); consumers `plugins/DNote` `Listeners/DNoteDocListener.php`, `plugins/DProject` `Support/DocSync.php`.
 - **Rust target:** `crates/dlabs-plugin-sdk/wit/dlabsos-plugin/p2p.wit`, `crates/dlabs-plugin-sdk/src/capabilities/mod.rs` (`p2p::doc`), `crates/dlabs-plugin-host/src/` (host functions and `dispatch.rs`), `crates/dlabs-p2p/src/doc.rs` (already emits `change`).
 - **Change:**

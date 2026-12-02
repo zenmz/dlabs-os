@@ -124,6 +124,7 @@ pub async fn initialize_plugin_host(
     let engine = Arc::new(HostEngine::new()?);
     let cache = Arc::new(CompileCache::new(cache_dir));
     let manager = Arc::new(PluginHostManager::with_services(engine, cache, services));
+    manager.set_core_db(pool.inner().clone()).await?;
     manager.register_dispatcher().await;
 
     let package_dirs = roots
@@ -266,6 +267,7 @@ pub struct P2pInbound {
     recently_acked_set: HashSet<MailboxKey>,
     pending_feeds: VecDeque<Value>,
     pending_feed_keys: HashSet<MailboxKey>,
+    pending_changes: VecDeque<Value>,
 }
 
 impl std::fmt::Debug for P2pInbound {
@@ -274,6 +276,7 @@ impl std::fmt::Debug for P2pInbound {
             .field("failures", &self.failures.len())
             .field("recently_acked", &self.recently_acked.len())
             .field("pending_feeds", &self.pending_feeds.len())
+            .field("pending_changes", &self.pending_changes.len())
             .finish_non_exhaustive()
     }
 }
@@ -289,6 +292,7 @@ impl P2pInbound {
             recently_acked_set: HashSet::new(),
             pending_feeds: VecDeque::new(),
             pending_feed_keys: HashSet::new(),
+            pending_changes: VecDeque::new(),
         }
     }
 
@@ -306,6 +310,8 @@ impl P2pInbound {
                         let frame_type = frame.get("type").and_then(Value::as_str);
                         if frame_type == Some("mailbox") || frame_type == Some("feed") {
                             self.handle(frame, true).await;
+                        } else if frame_type == Some("change") {
+                            self.handle_change(frame).await;
                         } else if frame_type == Some("signal") {
                             // No mailbox item to ack: signaling is live only, so a package that missed it just misses the ring.
                             let _ = self.manager.dispatch_p2p_frame(&frame).await;
@@ -359,6 +365,13 @@ impl P2pInbound {
             let key = frame_key(&frame);
             self.pending_feed_keys.remove(&key);
             if self.handle(frame, false).await {
+                replayed += 1;
+            }
+        }
+        let pending_changes = self.pending_changes.len();
+        for _ in 0..pending_changes {
+            let Some(frame) = self.pending_changes.pop_front() else { break };
+            if self.handle_change(frame).await {
                 replayed += 1;
             }
         }
@@ -468,6 +481,24 @@ impl P2pInbound {
         }
         self.remember_acked(key);
         true
+    }
+
+    /// Delivers a doc `change` frame to its owning package; guest failure queues it for replay on `drain()`.
+    async fn handle_change(&mut self, frame: Value) -> bool {
+        let topic = frame.get("topic").and_then(Value::as_str).unwrap_or_default();
+        if topic.is_empty() {
+            return false;
+        }
+        match self.manager.dispatch_p2p_frame(&frame).await {
+            Ok(_) => true,
+            Err(_) => {
+                if self.pending_changes.len() >= RECENTLY_ACKED_CAP {
+                    self.pending_changes.pop_front();
+                }
+                self.pending_changes.push_back(frame);
+                false
+            }
+        }
     }
 
     /// Whether a live handler exists for this frame: a loaded package, the core handover relay or the agent mesh.

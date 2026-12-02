@@ -10,6 +10,7 @@ An authoritative ledger is **not** built directly on the raw CRDT `DocStore`: va
 - **Wire:** gossip `DocOp{key,value?,op}` (`put`|`delete`) per topic; catch-up via generic ALPN sync. `merge_and_emit` diffs keys and emits SSE `change` `{topic,key,value?,op}`.
 - **Endpoints:** `POST /docs {topic,members}` (join), `/docs/put`, `/docs/put_many {topic,entries:[{key,value}]}`, `/docs/delete`, `/docs/forget {topic}`, `/docs/key`, `GET /docs/entries?topic=`, `GET /docs`. The browser talks directly to the daemon. **No value size limit is enforced** (no `MAX_DOC_VALUE`).
 - **SDK:** `ctx.p2p.doc(topic)` → `{ join(members), put, putMany, del, forget, get, entries, subscribe(cb) }`; `entries()` returns a parsed `{key: value}`.
+- **Package guest hostcalls (`p2p.wit` / `dlabs_plugin_sdk::capabilities::p2p::doc`):** `join(topic, peers)`, `put(topic, key, value)`, `put_many(topic, entries)` (chunked at 100 entries), `delete(topic, key)`, `entries(topic)`, `set_key(topic, peer, key_hex)`, gated by `permissions.p2p`. `doc-join` records `topic -> slug` in core SQLite table `p2p_doc_topics` (dropped on package uninstall); `P2pInbound` delivers `type: "change"` frames to the owning package's `p2p.inbound` event handler and retains failed deliveries for replay on `drain()`.
 - **`TopicMode` invariant:** one kind per topic per process life, enforced in `join_*` and on put/send; the per-ALPN sync gate is also per kind.
 - Subscribe is runtime state, not persisted; see resubscribe below.
 

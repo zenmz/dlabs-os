@@ -369,6 +369,26 @@ impl wit_p2p::Host for PluginCtx {
         p2p::p2p_doc_set_key(self.services.p2p.as_ref(), &topic, peer.as_deref(), key_hex.as_deref()).await
     }
 
+    async fn doc_join(&mut self, topic: String, peers: Vec<String>) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_doc_join(self.services.p2p.as_ref(), &self.doc_topics, &self.slug, &topic, &peers).await
+    }
+
+    async fn doc_delete(&mut self, topic: String, key: String) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_doc_delete(self.services.p2p.as_ref(), &topic, &key).await
+    }
+
+    async fn doc_put_many(&mut self, topic: String, entries: Vec<(String, String)>) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_doc_put_many(self.services.p2p.as_ref(), &topic, entries).await
+    }
+
+    async fn doc_entries(&mut self, topic: String) -> Result<Vec<(String, String)>, String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_doc_entries(self.services.p2p.as_ref(), &topic).await
+    }
+
     async fn blob_has(&mut self, hash: String) -> bool {
         self.permissions.check_p2p().is_ok() && p2p::p2p_blob_has(self.services.p2p.as_ref(), &hash)
     }

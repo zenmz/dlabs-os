@@ -374,6 +374,73 @@ impl HttpGuest for MyGuest {
                     }
                 }
             }
+        } else if path.contains("/cap/p2p-doc") {
+            let topic = path
+                .split("topic=")
+                .nth(1)
+                .and_then(|s| s.split('&').next())
+                .unwrap_or("test-topic");
+            if path.contains("action=join") {
+                match p2p::doc_join(topic, &[]) {
+                    Ok(_) => send_json(response_out, 200, b"{\"status\":\"ok\"}"),
+                    Err(e) => send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":{}}}", json_str(&e)).as_bytes(),
+                    ),
+                }
+            } else if path.contains("action=roundtrip") {
+                let res: Result<Vec<(String, String)>, String> = (|| {
+                    p2p::doc_join(topic, &[])?;
+                    p2p::doc_put(topic, "a", "1")?;
+                    p2p::doc_put_many(
+                        topic,
+                        &[
+                            ("b".to_string(), "2".to_string()),
+                            ("c".to_string(), "3".to_string()),
+                        ],
+                    )?;
+                    p2p::doc_delete(topic, "b")?;
+                    p2p::doc_entries(topic)
+                })();
+                match res {
+                    Ok(entries) => {
+                        let pairs: Vec<String> = entries
+                            .into_iter()
+                            .map(|(k, v)| format!("[{},{}]", json_str(&k), json_str(&v)))
+                            .collect();
+                        send_json(
+                            response_out,
+                            200,
+                            format!("{{\"status\":\"ok\",\"entries\":[{}]}}", pairs.join(",")).as_bytes(),
+                        );
+                    }
+                    Err(e) => send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":{}}}", json_str(&e)).as_bytes(),
+                    ),
+                }
+            } else {
+                match p2p::doc_entries(topic) {
+                    Ok(entries) => {
+                        let pairs: Vec<String> = entries
+                            .into_iter()
+                            .map(|(k, v)| format!("[{},{}]", json_str(&k), json_str(&v)))
+                            .collect();
+                        send_json(
+                            response_out,
+                            200,
+                            format!("{{\"status\":\"ok\",\"entries\":[{}]}}", pairs.join(",")).as_bytes(),
+                        );
+                    }
+                    Err(e) => send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":{}}}", json_str(&e)).as_bytes(),
+                    ),
+                }
+            }
         } else if path.contains("/cap/p2p") {
             if path.contains("action=mailbox") {
                 match p2p::mailbox_send("recipient-endpoint", "chat", b"hello peer") {

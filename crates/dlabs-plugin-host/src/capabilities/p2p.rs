@@ -1,5 +1,106 @@
 use dlabs_p2p::P2pHandle;
+use sqlx::{Row, SqlitePool};
+use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::sync::RwLock;
+
+/// Tracks `topic -> slug` ownership for joined P2P topic docs, persisted in the core SQLite DB.
+#[derive(Debug, Default)]
+pub struct DocTopicStore {
+    owners: RwLock<HashMap<String, String>>,
+    core_db: RwLock<Option<SqlitePool>>,
+}
+
+impl DocTopicStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Attaches the core SQLite pool, creates `p2p_doc_topics` if absent, and loads persisted ownership rows.
+    pub async fn attach_db(&self, pool: SqlitePool) -> Result<(), String> {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS \"p2p_doc_topics\" (
+                \"topic\" varchar not null primary key,
+                \"slug\" varchar not null,
+                \"created_at\" datetime not null default (datetime('now'))
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("p2p-doc-topics-init: {e}"))?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS \"p2p_doc_topics_slug_index\" on \"p2p_doc_topics\" (\"slug\")",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("p2p-doc-topics-index: {e}"))?;
+
+        let rows = sqlx::query("SELECT topic, slug FROM p2p_doc_topics")
+            .fetch_all(&pool)
+            .await
+            .map_err(|e| format!("p2p-doc-topics-load: {e}"))?;
+        let mut loaded = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let topic: String = row.try_get("topic").map_err(|e| format!("p2p-doc-topics-row: {e}"))?;
+            let slug: String = row.try_get("slug").map_err(|e| format!("p2p-doc-topics-row: {e}"))?;
+            loaded.insert(topic, slug);
+        }
+        *self.owners.write().await = loaded;
+        *self.core_db.write().await = Some(pool);
+        Ok(())
+    }
+
+    /// Records `topic -> slug` in memory and in the attached core DB.
+    pub async fn record_join(&self, topic: &str, slug: &str) -> Result<(), String> {
+        if let Some(pool) = self.core_db.read().await.clone() {
+            sqlx::query(
+                "INSERT INTO p2p_doc_topics (topic, slug) VALUES (?, ?)
+                 ON CONFLICT(topic) DO UPDATE SET slug = excluded.slug",
+            )
+            .bind(topic)
+            .bind(slug)
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("p2p-doc-topics-save: {e}"))?;
+        }
+        self.owners
+            .write()
+            .await
+            .insert(topic.to_string(), slug.to_string());
+        Ok(())
+    }
+
+    pub async fn owner(&self, topic: &str) -> Option<String> {
+        self.owners.read().await.get(topic).cloned()
+    }
+
+    /// Drops every doc topic owned by `slug` (called on package uninstall).
+    pub async fn drop_slug(&self, slug: &str) -> Result<(), String> {
+        if let Some(pool) = self.core_db.read().await.clone() {
+            drop_doc_topics_in_db(&pool, slug).await?;
+        }
+        self.owners.write().await.retain(|_, owner| owner != slug);
+        Ok(())
+    }
+}
+
+/// Removes persisted doc-topic ownership rows for `slug` when uninstalling a package.
+pub async fn drop_doc_topics_in_db(pool: &SqlitePool, slug: &str) -> Result<(), String> {
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'p2p_doc_topics')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    if exists != 0 {
+        sqlx::query("DELETE FROM p2p_doc_topics WHERE slug = ?")
+            .bind(slug)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("p2p-doc-topics-delete: {e}"))?;
+    }
+    Ok(())
+}
 
 /// Sends a direct mailbox message to a peer endpoint.
 pub async fn p2p_mailbox_send(
@@ -57,6 +158,63 @@ pub async fn p2p_doc_set_key(
 ) -> Result<(), String> {
     let p2p = handle.ok_or("p2p-unavailable")?;
     p2p.doc_set_key(topic, peer, key_hex).await.map_err(|e| format!("p2p-doc-set-key-failed: {e}"))
+}
+
+/// Subscribes to `topic` with bootstrap `peers` and records package `slug` as its owner.
+pub async fn p2p_doc_join(
+    handle: Option<&Arc<P2pHandle>>,
+    doc_topics: &DocTopicStore,
+    slug: &str,
+    topic: &str,
+    peers: &[String],
+) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    if topic.is_empty() {
+        return Err("doc-join needs a topic".to_string());
+    }
+    p2p.doc_join(topic, peers)
+        .await
+        .map_err(|e| format!("p2p-doc-join-failed: {e}"))?;
+    doc_topics.record_join(topic, slug).await?;
+    Ok(())
+}
+
+/// Deletes one entry from `topic`.
+pub async fn p2p_doc_delete(handle: Option<&Arc<P2pHandle>>, topic: &str, key: &str) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.doc_delete(topic, key)
+        .await
+        .map_err(|e| format!("p2p-doc-delete-failed: {e}"))
+}
+
+/// Writes many `(key, value)` entries to `topic` in one snapshot and broadcast, chunked at 100 entries.
+pub async fn p2p_doc_put_many(
+    handle: Option<&Arc<P2pHandle>>,
+    topic: &str,
+    entries: Vec<(String, String)>,
+) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    for chunk in entries.chunks(100) {
+        p2p.doc_put_many(topic, chunk.to_vec())
+            .await
+            .map_err(|e| format!("p2p-doc-put-many-failed: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Returns all decrypted `(key, value)` entries of `topic`, sorted by key.
+pub async fn p2p_doc_entries(
+    handle: Option<&Arc<P2pHandle>>,
+    topic: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    let map = p2p
+        .doc_get_entries(topic)
+        .await
+        .map_err(|e| format!("p2p-doc-entries-failed: {e}"))?;
+    let mut entries: Vec<(String, String)> = map.into_iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
 }
 
 pub fn p2p_blob_has(handle: Option<&Arc<P2pHandle>>, hash: &str) -> bool {

@@ -718,6 +718,54 @@ pub mod p2p {
                 Err("p2p-unavailable".to_string())
             }
         }
+
+        pub fn join(topic: &str, peers: &[String]) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::doc_join(topic, peers)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (topic, peers);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        pub fn delete(topic: &str, key: &str) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::doc_delete(topic, key)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (topic, key);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        pub fn put_many(topic: &str, entries: &[(String, String)]) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::doc_put_many(topic, entries)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (topic, entries);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        pub fn entries(topic: &str) -> Result<Vec<(String, String)>, String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::doc_entries(topic)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = topic;
+                Err("p2p-unavailable".to_string())
+            }
+        }
     }
 
     pub mod blob {

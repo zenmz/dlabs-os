@@ -88,6 +88,11 @@ impl PluginHostManager {
         owners
     }
 
+    /// Slug of the package that joined `topic` via `p2p.doc-join`, if any.
+    pub async fn doc_owners(&self, topic: &str) -> Vec<String> {
+        self.doc_topics.owner(topic).await.into_iter().collect()
+    }
+
     /// Every mailbox app some loaded package receives.
     pub async fn mailbox_apps(&self) -> BTreeSet<String> {
         let mut apps = BTreeSet::new();
@@ -101,23 +106,25 @@ impl PluginHostManager {
         apps
     }
 
-    /// Delivers a mailbox or feed frame as `p2p.inbound` to each package owning its `app`, in slug order.
+    /// Delivers a mailbox, feed, signal, or doc `change` frame as `p2p.inbound` to its owning package(s).
     /// Returns how many packages handled it; any guest failure is an error so the caller keeps the frame for replay.
     pub async fn dispatch_p2p_frame(&self, frame: &Value) -> Result<usize, String> {
         let frame_type = frame.get("type").and_then(Value::as_str);
         let app = frame.get("app").and_then(Value::as_str).unwrap_or_default();
+        let topic = frame.get("topic").and_then(Value::as_str).unwrap_or_default();
         let owners = match frame_type {
             Some("mailbox") => self.mailbox_owners(app).await,
             Some("feed") => self.feed_owners(app).await,
             // Signals carry no app: a package that declared `p2p.signal` sees every frame, so a call can ring a closed workspace.
             Some("signal") => self.signal_owners().await,
+            Some("change") => self.doc_owners(topic).await,
             _ => return Ok(0),
         };
         let payload_json = frame.to_string();
         let mut errors = Vec::new();
         for slug in &owners {
             if let Err(error) = self.dispatch_event(slug, P2P_INBOUND_EVENT, &payload_json).await {
-                warn!(slug = %slug, app, %error, "Package failed to handle inbound P2P frame");
+                warn!(slug = %slug, app, topic, %error, "Package failed to handle inbound P2P frame");
                 errors.push(format!("{slug}: {error}"));
             }
         }

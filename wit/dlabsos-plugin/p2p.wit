@@ -17,6 +17,18 @@ interface p2p {
     /// Registers a topic encryption key: the 1:1 ECDH key with `peer`, or a group `key-hex`.
     doc-set-key: func(topic: string, peer: option<string>, key-hex: option<string>) -> result<_, string>;
 
+    /// Subscribes to a topic doc and catches up with `peers` (idempotent).
+    doc-join: func(topic: string, peers: list<string>) -> result<_, string>;
+
+    /// Deletes one key from a topic doc (CRDT tombstone).
+    doc-delete: func(topic: string, key: string) -> result<_, string>;
+
+    /// Writes many entries to a topic doc in one snapshot/broadcast.
+    doc-put-many: func(topic: string, entries: list<tuple<string, string>>) -> result<_, string>;
+
+    /// Returns all decrypted entries of a topic doc as `(key, value)` pairs.
+    doc-entries: func(topic: string) -> result<list<tuple<string, string>>, string>;
+
     /// Whether the blob is already stored locally.
     blob-has: func(hash: string) -> bool;
 

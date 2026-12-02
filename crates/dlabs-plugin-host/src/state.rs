@@ -221,6 +221,7 @@ pub struct PluginCtx {
     pub permissions: Arc<PackagePermissions>,
     pub db_pool: Option<sqlx::SqlitePool>,
     pub services: Arc<PluginHostServices>,
+    pub(crate) doc_topics: Arc<crate::capabilities::p2p::DocTopicStore>,
 }
 
 impl PluginCtx {
@@ -305,7 +306,16 @@ impl PluginCtx {
             permissions,
             db_pool,
             services,
+            doc_topics: Arc::default(),
         }
+    }
+
+    pub(crate) fn with_doc_topics(
+        mut self,
+        doc_topics: Arc<crate::capabilities::p2p::DocTopicStore>,
+    ) -> Self {
+        self.doc_topics = doc_topics;
+        self
     }
 
 }

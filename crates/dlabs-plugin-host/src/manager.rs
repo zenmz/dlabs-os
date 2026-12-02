@@ -62,6 +62,7 @@ pub struct PluginHostManager {
     cache: Arc<CompileCache>,
     packages: RwLock<HashMap<String, Arc<PackageInstancePre>>>,
     services: Arc<PluginHostServices>,
+    pub(crate) doc_topics: Arc<crate::capabilities::p2p::DocTopicStore>,
 }
 
 impl std::fmt::Debug for PluginHostManager {
@@ -90,7 +91,18 @@ impl PluginHostManager {
             cache,
             packages: RwLock::new(HashMap::new()),
             services,
+            doc_topics: Arc::default(),
         }
+    }
+
+    /// Attaches the core SQLite pool so joined P2P doc topics persist across restarts.
+    pub async fn set_core_db(&self, pool: sqlx::SqlitePool) -> Result<(), String> {
+        self.doc_topics.attach_db(pool).await
+    }
+
+    /// Drops every P2P doc-topic ownership row belonging to `slug` (for package uninstall).
+    pub async fn drop_doc_topics(&self, slug: &str) -> Result<(), String> {
+        self.doc_topics.drop_slug(slug).await
     }
 
     /// Reference to shared host services.
@@ -222,7 +234,8 @@ impl PluginHostManager {
                 package.permissions.clone(),
                 package.db_pool.clone(),
                 self.services.clone(),
-            ),
+            )
+            .with_doc_topics(self.doc_topics.clone()),
         );
         store.set_epoch_deadline(deadline_ticks(&package));
 
@@ -352,7 +365,8 @@ impl PluginHostManager {
             package.permissions.clone(),
             package.db_pool.clone(),
             self.services.clone(),
-        );
+        )
+        .with_doc_topics(self.doc_topics.clone());
 
         let mut store = Store::new(self.engine.engine(), ctx);
 
