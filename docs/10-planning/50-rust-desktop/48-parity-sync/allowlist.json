@@ -5,5 +5,19 @@
     "status": "allowed",
     "task": "DC8",
     "reason": "termd is replaced by core PTY service (S5.3), dcode-audit runner is removed under D13, and version reflects Rust desktop package release (1.2.0)"
+  },
+  {
+    "package": "DCode",
+    "file": "frontend/lib/agentStream.js",
+    "status": "allowed",
+    "task": "DC9",
+    "reason": "Rust core agent runtime speaks HTTP SSE (/v1/sessions/{id}/stream) and blocking /messages for Antigravity/Codex (S5.13) instead of termd WebSocket /agent"
+  },
+  {
+    "package": "DCode",
+    "file": "frontend/components/AiPanel.svelte",
+    "status": "allowed",
+    "task": "DC9",
+    "reason": "Streams AI replies through frontend/lib/agentStream.js against core dlabs-agent (run.base_url) instead of termd WebSocket /agent"
   }
 ]

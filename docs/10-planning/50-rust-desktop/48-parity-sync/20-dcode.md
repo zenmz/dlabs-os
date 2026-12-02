@@ -73,7 +73,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** `pnpm parity --package DCode` lists the manifest keys as allowed.
 
 ### DC9 Full frontend, catalogs and manifest convergence
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DC0-DC8.
 - **Upstream:** `upstream/main` tree.
 - **Rust target:** every remaining differing file: `App.svelte`, `api.js`, `components/{AiPanel,DiffView,FileViewer,SourceControl,TaskPage,TaskRow}.svelte`, `layouts/{ExplorerLayout,GitLayout,TasksLayout}.svelte`, `lib/vscodeTheme.js`, `frontend/lang/{en,id}.json`, `manifest.json`; local-only `lib/agentStream.js`.
