@@ -67,7 +67,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** parity clean for the file.
 
 ### DC8 Windows executables (termd, audit runner)
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `5eb840e`, `ce299a3`: `manifest.json` daemon entries with `.exe`, `daemon/dcode-audit/audit_main.py`.
 - **Change:** none in code: termd is replaced by the core PTY service (S5.3) and the audit runner is gone under D13. Record both as allowlisted manifest differences with that reason. Confirm the core PTY path starts on Windows by reading `crates/dlabs-pty` `#[cfg(windows)]` code; if it does not, write it under **Remaining**.
 - **Verify:** `pnpm parity --package DCode` lists the manifest keys as allowed.

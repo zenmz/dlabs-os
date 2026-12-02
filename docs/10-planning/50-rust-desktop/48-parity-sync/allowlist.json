@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "package": "DCode",
+    "file": "manifest.json",
+    "status": "allowed",
+    "task": "DC8",
+    "reason": "termd is replaced by core PTY service (S5.3), dcode-audit runner is removed under D13, and version reflects Rust desktop package release (1.2.0)"
+  }
+]
