@@ -5,7 +5,7 @@ Upstream: `plugins/DProject` remote `origin`, ref `origin/main` (`79f6485`). Las
 Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --target wasm32-wasip2 --manifest-path plugins/DProject/Cargo.toml`, copy the `.wasm` to `plugins/DProject/server/backend.wasm`, remove the target dir. Frontend: `node scripts/build-package-frontend.mjs plugins/DProject`. Tests: `cargo test --manifest-path plugins/DProject/Cargo.toml`, `node --test plugins/DProject/frontend/lib/__tests__/*.test.js`.
 
 ### DP0 Local routes do the work (no P2P needed)
-- **Status:** todo
+- **Status:** done
 - **Upstream (spec at `origin/main`):** the controller each route names in `routes.php` (`Http/Controllers/*.php`); open it per handler instead of guessing from the Rust name.
 - **Rust target:** `plugins/DProject/src/routes.rs` handlers `reorder_modules`, `import_outline`, `distribute_weights`, `sync_module_pics`, `update_board_order`, `get_people_workload`, `get_person_tasks`, `search`, `get_ui_state`, `update_ui_state`, `demo_store`, `get_role_kinds`, `update_role_kinds`, `get_audit`, `run_audit`, `plant_finding`, `dismiss_finding`, `get_timeline`, `list_project_time_entries`, `create_task_time_entry`, `update_time_entry`, `delete_time_entry`, `list_module_comments`, `create_module_comment`, `list_task_comments`, `create_task_comment`, `update_comment`, `delete_comment`; `src/db_repo.rs`; append-only migrations in `server/migrations/`.
 - **Change:** port each controller's validation, writes and response shape. Comments here are local only; their P2P sync is DP4.

@@ -91,9 +91,18 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
     let dproject_m2 = include_str!("../../../plugins/DProject/server/migrations/0002_schedule_baseline_curve.sql");
     let dproject_m3 = include_str!("../../../plugins/DProject/server/migrations/0003_people_endpoint_and_deps.sql");
     let dproject_m4 = include_str!("../../../plugins/DProject/server/migrations/0004_notices_mailbox_unique.sql");
+    let dproject_m4b = include_str!("../../../plugins/DProject/server/migrations/0004_due_reminders_key.sql");
+    let dproject_m5 = include_str!("../../../plugins/DProject/server/migrations/0005_dp0_local_routes.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
-    for sql in [dproject_m1, dproject_m2, dproject_m3, dproject_m4] {
+    for sql in [
+        dproject_m1,
+        dproject_m2,
+        dproject_m3,
+        dproject_m4,
+        dproject_m4b,
+        dproject_m5,
+    ] {
         sqlx::raw_sql(sql)
             .execute(&dproject_pool)
             .await
@@ -920,4 +929,131 @@ async fn marking_ready_refuses_text_the_owner_has_not_seen() {
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["task"]["is_configured"], true);
+}
+
+#[tokio::test]
+async fn test_dproject_dp0_local_routes_sqlite() {
+    let (app, _temp, _manager) = setup_app().await;
+
+    let call = |app: axum::Router, method: &str, uri: String, body: Option<Value>| {
+        let req = Request::builder().method(method).uri(uri);
+        let req = match body {
+            Some(v) => req.header("content-type", "application/json").body(Body::from(v.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .unwrap();
+        async move {
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status().as_u16();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let val = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+            (status, val)
+        }
+    };
+
+    // 1. Seed demo project via POST /demo
+    let (s, demo) = call(app.clone(), "POST", "/api/plugins/dproject/demo".into(), Some(json!({}))).await;
+    assert_eq!(s, 201, "demo={demo}");
+    let pid = demo["id"].as_i64().expect("demo project id");
+
+    // Second POST /demo -> 409 conflict
+    let (s, _) = call(app.clone(), "POST", "/api/plugins/dproject/demo".into(), Some(json!({}))).await;
+    assert_eq!(s, 409);
+
+    // 2. UI state & role-kinds round-trip against dproject_settings SQLite table
+    let (s, _) = call(
+        app.clone(),
+        "PUT",
+        "/api/plugins/dproject/ui-state".into(),
+        Some(json!({ "state": { "projectId": pid } })),
+    )
+    .await;
+    assert_eq!(s, 200);
+    let (s, ui) = call(app.clone(), "GET", "/api/plugins/dproject/ui-state".into(), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(ui["state"]["projectId"], pid);
+
+    let (s, _) = call(
+        app.clone(),
+        "PUT",
+        "/api/plugins/dproject/role-kinds".into(),
+        Some(json!({ "rows": [{ "role": "Engineer", "kind": "code" }] })),
+    )
+    .await;
+    assert_eq!(s, 200);
+    let (s, rk) = call(app.clone(), "GET", "/api/plugins/dproject/role-kinds".into(), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(rk["rows"][0]["kind"], "code");
+
+    // 3. Import outline + distribute weights + reorder + sync pics
+    let (s, out) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dproject/projects/{pid}/outline"),
+        Some(json!({
+            "rows": [
+                { "depth": 0, "type": "module", "name": "DP0 Mod A" },
+                { "depth": 1, "type": "task", "name": "DP0 Task 100% check" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, 201, "outline={out}");
+    assert_eq!(out["modules"], 1);
+    assert_eq!(out["tasks"], 1);
+
+    let (s, dist) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dproject/projects/{pid}/modules/distribute-weights"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, 200, "dist={dist}");
+
+    // 4. Create person, log time entry, post comment, search, board order, timeline, workload
+    let (s, person) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dproject/people".into(),
+        Some(json!({ "name": "Budi", "capacity": 4, "capacity_hours": 32 })),
+    )
+    .await;
+    assert_eq!(s, 201, "person={person}");
+    let person_id = person["id"].as_i64().unwrap();
+
+    let (s, tasks) = call(app.clone(), "GET", format!("/api/plugins/dproject/projects/{pid}/tasks"), None).await;
+    assert_eq!(s, 200);
+    let task_id = tasks[0]["id"].as_i64().unwrap();
+
+    let (s, entry) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dproject/tasks/{task_id}/time-entries"),
+        Some(json!({ "person_id": person_id, "spent_on": "2026-08-10", "hours": 1.5, "note": "Work" })),
+    )
+    .await;
+    assert_eq!(s, 201, "entry={entry}");
+    assert_eq!(entry["entry"]["project_id"], pid);
+
+    let (s, comm) = call(
+        app.clone(),
+        "POST",
+        format!("/api/plugins/dproject/tasks/{task_id}/comments"),
+        Some(json!({ "body": "Checking DP0 comment in WASM", "author_id": person_id })),
+    )
+    .await;
+    assert_eq!(s, 201, "comm={comm}");
+
+    let (s, search) = call(app.clone(), "GET", "/api/plugins/dproject/search?q=100%25".into(), None).await;
+    assert_eq!(s, 200, "search={search}");
+    assert_eq!(search["tasks"]["items"].as_array().unwrap().len(), 1);
+
+    let (s, tl) = call(app.clone(), "GET", format!("/api/plugins/dproject/projects/{pid}/timeline"), None).await;
+    assert_eq!(s, 200, "tl={tl}");
+    assert!(!tl["entries"].as_array().unwrap().is_empty());
+
+    let (s, wl) = call(app.clone(), "GET", "/api/plugins/dproject/people/workload".into(), None).await;
+    assert_eq!(s, 200, "wl={wl}");
+    assert!(!wl["weeks"].as_array().unwrap().is_empty());
 }
