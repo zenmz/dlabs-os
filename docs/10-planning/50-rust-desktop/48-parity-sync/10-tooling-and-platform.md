@@ -9,7 +9,7 @@
 - **Verify:** `git -C plugins/DCode log --oneline ed32e6d..upstream/main`, `git -C plugins/DNote log --oneline 376a6e7..upstream/main`, `git -C plugins/DProject log --oneline 79f6485..origin/main`, `git -C plugins/DSpec log --oneline 0763e5f..origin/main`, `git -C ../core-ori/core log --oneline 6930ad55..main` are empty or covered by new tasks.
 
 ### R0.2 Parity script and allowlist
-- **Status:** todo
+- **Status:** done
 - **Rust target:** new `scripts/parity/check.mjs`, `scripts/parity/packages.json`, `scripts/parity/__tests__/check.test.js`, `docs/10-planning/50-rust-desktop/48-parity-sync/allowlist.json`; `package.json` script `"parity": "node scripts/parity/check.mjs"`.
 - **Change:**
   - `packages.json` maps each package to its local folder and its upstream source: a git dir plus ref (`{"repo": "plugins/DCode", "ref": "upstream/main", "prefix": ""}` for package repos, `{"repo": "../core-ori/core", "ref": "main", "prefix": "plugins/DChat/"}` for built-ins and widgets, `{"repo": "../core-ori/core", "ref": "main", "prefix": "resources/js/"}` for the kernel). Read upstream through `git ls-tree -r` and `git cat-file`, never the upstream working tree.

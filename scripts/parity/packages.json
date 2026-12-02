@@ -1,0 +1,135 @@
+{
+  "packages": [
+    {
+      "name": "DCode",
+      "kind": "plugin",
+      "local": "plugins/DCode",
+      "upstream": { "repo": "plugins/DCode", "ref": "upstream/main", "prefix": "" },
+      "routePrefix": "/api/plugins/dcode",
+      "rustRoutes": ["src/routes.rs"]
+    },
+    {
+      "name": "DProject",
+      "kind": "plugin",
+      "local": "plugins/DProject",
+      "upstream": { "repo": "plugins/DProject", "ref": "origin/main", "prefix": "" },
+      "routePrefix": "/api/plugins/dproject",
+      "rustRoutes": ["src/routes.rs"]
+    },
+    {
+      "name": "DNote",
+      "kind": "plugin",
+      "local": "plugins/DNote",
+      "upstream": { "repo": "plugins/DNote", "ref": "upstream/main", "prefix": "" },
+      "routePrefix": "/api/plugins/dnote",
+      "rustRoutes": ["src/lib.rs"]
+    },
+    {
+      "name": "DSpec",
+      "kind": "plugin",
+      "local": "plugins/DSpec",
+      "upstream": { "repo": "plugins/DSpec", "ref": "origin/main", "prefix": "" },
+      "routePrefix": "/api/plugins/dspec",
+      "rustRoutes": ["src/routes.rs"]
+    },
+    {
+      "name": "DCalendar",
+      "kind": "plugin",
+      "local": "plugins/DCalendar",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "plugins/DCalendar/" },
+      "routePrefix": "/api/plugins/dcalendar",
+      "rustRoutes": ["src/lib.rs"]
+    },
+    {
+      "name": "DChat",
+      "kind": "plugin",
+      "local": "plugins/DChat",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "plugins/DChat/" },
+      "routePrefix": "/api/plugins/dchat",
+      "rustRoutes": ["src/lib.rs"]
+    },
+    {
+      "name": "DMarket",
+      "kind": "plugin",
+      "local": "plugins/DMarket",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "plugins/DMarket/" },
+      "routePrefix": "/api/plugins/dmarket",
+      "rustRoutes": ["src/routes.rs"]
+    },
+    {
+      "name": "DNotify",
+      "kind": "plugin",
+      "local": "plugins/DNotify",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "plugins/DNotify/" }
+    },
+    {
+      "name": "DSystem",
+      "kind": "plugin",
+      "local": "plugins/DSystem",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "plugins/DSystem/" },
+      "routePrefix": "/api/plugins/dsystem",
+      "coreRoutes": true
+    },
+    {
+      "name": "AiChat",
+      "kind": "widget",
+      "local": "widgets/AiChat",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/AiChat/" },
+      "routePrefix": "/api/ai-chat",
+      "rustRoutes": ["src/routes.rs"]
+    },
+    {
+      "name": "AiUsage",
+      "kind": "widget",
+      "local": "widgets/AiUsage",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/AiUsage/" },
+      "routePrefix": "/api/ai-usage",
+      "coreRoutes": true
+    },
+    {
+      "name": "Battery",
+      "kind": "widget",
+      "local": "widgets/Battery",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/Battery/" },
+      "routePrefix": "/api/battery",
+      "coreRoutes": true
+    },
+    {
+      "name": "DCalendarWidget",
+      "kind": "widget",
+      "local": "widgets/DCalendar",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/DCalendar/" }
+    },
+    {
+      "name": "Greeting",
+      "kind": "widget",
+      "local": "widgets/Greeting",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/Greeting/" },
+      "routePrefix": "/api/greeting",
+      "coreRoutes": true
+    },
+    {
+      "name": "Metrics",
+      "kind": "widget",
+      "local": "widgets/Metrics",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/Metrics/" },
+      "routePrefix": "/api/metrics",
+      "coreRoutes": true
+    },
+    {
+      "name": "NotifyBell",
+      "kind": "widget",
+      "local": "widgets/NotifyBell",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "widgets/NotifyBell/" }
+    },
+    {
+      "name": "kernel",
+      "kind": "kernel",
+      "local": ".",
+      "upstream": { "repo": "../core-ori/core", "ref": "main", "prefix": "resources/" },
+      "frontendDirs": ["resources/js", "resources/css"],
+      "upstreamFrontendDirs": ["js", "css"],
+      "manifest": false
+    }
+  ]
+}
