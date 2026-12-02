@@ -14,7 +14,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** `pnpm parity --package DCode --files frontend/components/QuickOpenDialog.svelte,frontend/components/CommandPaletteDialog.svelte` clean; `node scripts/build-package-frontend.mjs plugins/DCode`; screenshot of the switcher closed and open.
 
 ### DC0 No constant answers: git, personas, schedule, open projects, terminal, mission control, dependencies
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `Http/Controllers/GitController.php` (`unstage`, `discard`, `tag`, `branch`, `cherryPick`, `revert`, `merge`, `reset`, `remotes`, `fetch`, `pull`, `push`), `PersonaController::{update,destroy}`, `ScheduleController::{show,update}`, `OpenProjectController::update`, `TerminalController::close`, `MissionControlController::running`, `TaskController::syncDependencies` (+ `Support/DependencyGuard.php`).
 - **Rust target:** `plugins/DCode/src/routes_git.rs` + `src/git.rs` (same `process::Command` runner as `status`), `routes_tasks.rs`, `routes_state.rs`, `db_repo.rs`; append-only migrations under `server/migrations/` if a table is missing.
 - **Change:** implement each handler with upstream validation messages, status codes and shapes. `terminal/close` closes the session on the core PTY service the terminal was opened on (S5.3), or answers upstream's `503` text when no PTY service runs. `mission-control/running` lists the real running task runs (`crates/dlabs-agent/src/tasks.rs`). `tasks/{task}/dependencies` replaces the edge set with the cycle guard of `DependencyGuard`.
