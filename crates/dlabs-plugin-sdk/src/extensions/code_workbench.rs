@@ -58,6 +58,18 @@ pub struct DetachTaskResponse {
     pub ok: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LinkDependenciesRequest {
+    pub external_ref: String,
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LinkDependenciesResponse {
+    pub ok: bool,
+}
+
 /// Client helper for invoking the `code-workbench` extension point on DCode.
 #[derive(Debug, Clone, Copy)]
 pub struct CodeWorkbenchClient;
@@ -103,5 +115,19 @@ impl CodeWorkbenchClient {
             external_ref: external_ref.to_string(),
         };
         crate::capabilities::packages::call_json(target_pkg, POINT_CODE_WORKBENCH, "detach_task", &req)
+    }
+
+    pub fn link_dependencies(
+        target_pkg: &str,
+        external_ref: &str,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) -> Result<LinkDependenciesResponse, String> {
+        let req = LinkDependenciesRequest {
+            external_ref: external_ref.to_string(),
+            add,
+            remove,
+        };
+        crate::capabilities::packages::call_json(target_pkg, POINT_CODE_WORKBENCH, "link_dependencies", &req)
     }
 }

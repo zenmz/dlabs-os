@@ -122,6 +122,19 @@ pub struct WorkForResponse {
     pub work: Option<Vec<WorkItem>>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrackerLinkDependenciesRequest {
+    pub repo_path: String,
+    pub task_ref: String,
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrackerLinkDependenciesResponse {
+    pub ok: Option<bool>,
+}
+
 /// Client helper for invoking the `project-tracker` extension point on DProject.
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectTrackerClient;
@@ -188,5 +201,21 @@ impl ProjectTrackerClient {
             refs,
         };
         crate::capabilities::packages::call_json(target_pkg, POINT_PROJECT_TRACKER, "work_for", &req)
+    }
+
+    pub fn link_dependencies(
+        target_pkg: &str,
+        repo_path: &str,
+        task_ref: &str,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) -> Result<TrackerLinkDependenciesResponse, String> {
+        let req = TrackerLinkDependenciesRequest {
+            repo_path: repo_path.to_string(),
+            task_ref: task_ref.to_string(),
+            add,
+            remove,
+        };
+        crate::capabilities::packages::call_json(target_pkg, POINT_PROJECT_TRACKER, "link_dependencies", &req)
     }
 }

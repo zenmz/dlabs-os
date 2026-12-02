@@ -18,6 +18,10 @@ const DPROJECT_WASM: &[u8] = include_bytes!("../../../plugins/DProject/server/ba
 const DCODE_WASM: &[u8] = include_bytes!("../../../plugins/DCode/server/backend.wasm");
 
 async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>) {
+    setup_app_with_agent(None).await
+}
+
+async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>) {
     let temp_dir = tempfile::tempdir().expect("create tempdir");
     let workspace_root = temp_dir.path().to_path_buf();
 
@@ -31,6 +35,7 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
     let cache = Arc::new(CompileCache::new(workspace_root.join("cache")));
     let services = dlabs_plugin_host::PluginHostServices {
         base_packages_dir: workspace_root.join("packages"),
+        agent_base_url,
         ..Default::default()
     };
     let manager = Arc::new(PluginHostManager::with_services(
@@ -113,6 +118,8 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         include_str!("../../../plugins/DCode/server/migrations/0002_add_peer_due_to_dcode_tasks.sql"),
         include_str!("../../../plugins/DCode/server/migrations/0003_add_provider_to_dcode_tasks.sql"),
         include_str!("../../../plugins/DCode/server/migrations/0004_agent_heartbeats.sql"),
+        include_str!("../../../plugins/DCode/server/migrations/0005_personas_effort_and_planner.sql"),
+        include_str!("../../../plugins/DCode/server/migrations/0006_follow_dcode_ai_engines.sql"),
     ];
     let dcode_pkg = manager.get_package("dcode").await.expect("dcode loaded");
     let dcode_pool = dcode_pkg.db_pool.clone().expect("dcode db pool");
@@ -494,7 +501,25 @@ async fn notices_from_the_mailbox_are_kept_listed_and_drained() {
 async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
     use sqlx::Row;
 
-    let (app, _temp, manager) = setup_app().await;
+    let health_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let health_addr = health_listener.local_addr().unwrap();
+    let health_app = axum::Router::new().route(
+        "/healthz",
+        axum::routing::get(|| async {
+            axum::Json(json!({
+                "providers": {
+                    "claude": { "available": true },
+                    "agy": { "available": true },
+                    "codex": { "available": true }
+                }
+            }))
+        }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(health_listener, health_app).await;
+    });
+
+    let (app, temp, manager) = setup_app_with_agent(Some(format!("http://{health_addr}"))).await;
     let call = |app: axum::Router, method: &'static str, uri: String, body: Option<Value>| async move {
         let mut request = Request::builder().method(method).uri(uri).header("x-dlabsos-request", "true");
         let body = match body {
@@ -510,45 +535,57 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
         (status, value)
     };
     let pool = manager.get_package("dcode").await.unwrap().db_pool.clone().unwrap();
+    let repo_dir = temp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    sqlx::query("INSERT INTO projects (id, name, slug, path, created_at, updated_at) VALUES (1, 'Shop', 'shop', ?, datetime('now'), datetime('now'))")
+        .bind(repo_dir.to_string_lossy().as_ref())
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    let (status, task) = call(
+    let (status, created) = call(
         app.clone(),
         "POST",
         "/api/plugins/dcode/tasks".into(),
         Some(json!({ "project_id": 1, "title": "Provider task" })),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{task}");
-    assert_eq!(task["provider"], "claude", "a task without a provider runs on claude");
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let task = &created["task"];
+    assert!(task["provider"].is_null(), "a task without a provider follows DCode AI: {created}");
     let id = task["id"].as_i64().unwrap();
     let base = format!("/api/plugins/dcode/tasks/{id}");
 
-    // Only the three known CLIs are accepted.
+    // Only known DCode AI engines are accepted (`agy` was renamed `antigravity`).
     let (status, _) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "gpt" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, task) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "agy" }))).await;
-    assert_eq!(status, StatusCode::OK, "{task}");
-    assert_eq!(task["provider"], "agy");
+    let (status, updated) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "antigravity" }))).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["task"]["provider"], "antigravity");
 
     // A task must be `todo` and configured before a worker may claim it.
     let (status, _) = call(
         app.clone(),
         "PATCH",
         base.clone(),
-        Some(json!({ "status": "todo", "is_configured": true })),
+        Some(json!({ "is_configured": true })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, claimed) = call(
+    let (status, claimed_resp) = call(
         app.clone(),
         "POST",
         format!("/api/plugins/dcode/agent/tasks/{id}/claim"),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{claimed}");
+    assert_eq!(status, StatusCode::OK, "{claimed_resp}");
+    let claimed = &claimed_resp["task"];
     assert_eq!(claimed["status"], "running");
-    assert_eq!(claimed["provider"], "agy");
+    assert_eq!(claimed["provider"], "antigravity");
+    assert_eq!(claimed["run"]["engine"], "antigravity");
+    assert_eq!(claimed["session"], "");
+    assert!(claimed["prompt"].as_str().unwrap().contains("## Task #"));
     let session = claimed["agent_session_id"].as_str().unwrap().to_string();
     assert!(claimed["provider_session_id"].is_null());
 
@@ -567,7 +604,7 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
         app.clone(),
         "POST",
         format!("/api/plugins/dcode/agent/tasks/{id}/provider-session"),
-        Some(json!({ "agent_session_id": "stale", "provider": "agy", "provider_session_id": "h-1" })),
+        Some(json!({ "agent_session_id": "stale", "provider": "antigravity", "provider_session_id": "h-1" })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -583,7 +620,7 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
         app.clone(),
         "POST",
         format!("/api/plugins/dcode/agent/tasks/{id}/provider-session"),
-        Some(json!({ "agent_session_id": session, "provider": "agy", "provider_session_id": "h-1" })),
+        Some(json!({ "agent_session_id": session, "provider": "antigravity", "provider_session_id": "h-1" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -599,11 +636,11 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
     let (status, body) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "provider": "claude" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["key"], "dcode::tasks.provider_locked_running");
-    let (status, task) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "title": "Renamed" }))).await;
-    assert_eq!(status, StatusCode::OK, "{task}");
-    assert!(task["agent_session_id"].is_null());
-    assert!(task["provider_session_id"].is_null());
-    assert_eq!(task["provider"], "agy");
+    let (status, updated) = call(app.clone(), "PATCH", base.clone(), Some(json!({ "title": "Renamed" }))).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert!(updated["task"]["agent_session_id"].is_null());
+    assert!(updated["task"]["provider_session_id"].is_null());
+    assert_eq!(updated["task"]["provider"], "antigravity");
 
     // A fresh answer puts the task back in the queue; an answer to a live run keeps its context.
     sqlx::query("UPDATE dcode_tasks SET status = 'feedback', feedback_context = 'running', feedback_question = 'Lanjut?', agent_session_id = NULL WHERE id = ?")
@@ -619,7 +656,7 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["status"], "todo");
+    assert_eq!(body["task"]["status"], "todo");
     let row = sqlx::query("SELECT status, feedback_question, feedback_answer FROM dcode_tasks WHERE id = ?")
         .bind(id)
         .fetch_one(&pool)
@@ -642,7 +679,7 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["status"], "running");
+    assert_eq!(body["task"]["status"], "running");
 
     // Retry: configured tasks return to `todo`, unconfigured ones to `backlog`, sessions dropped.
     sqlx::query("UPDATE dcode_tasks SET status = 'cancelled', agent_session_id = 'x', provider_session_id = 'y' WHERE id = ?")
@@ -650,11 +687,11 @@ async fn a_task_picks_its_provider_and_the_worker_holds_the_session() {
         .execute(&pool)
         .await
         .unwrap();
-    let (status, task) = call(app.clone(), "POST", format!("/api/plugins/dcode/tasks/{id}/retry"), None).await;
-    assert_eq!(status, StatusCode::OK, "{task}");
-    assert_eq!(task["status"], "todo");
-    assert!(task["agent_session_id"].is_null());
-    assert!(task["provider_session_id"].is_null());
+    let (status, retried) = call(app.clone(), "POST", format!("/api/plugins/dcode/tasks/{id}/retry"), None).await;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    assert_eq!(retried["task"]["status"], "todo");
+    assert!(retried["task"]["agent_session_id"].is_null());
+    assert!(retried["task"]["provider_session_id"].is_null());
 }
 
 #[tokio::test]
@@ -862,7 +899,7 @@ async fn marking_ready_refuses_text_the_owner_has_not_seen() {
     )
     .await;
     assert_eq!(status, 201, "{body}");
-    let id = body["id"].as_i64().expect("task id");
+    let id = body["task"]["id"].as_i64().expect("task id");
 
     let (status, body) = call(
         app.clone(),
@@ -882,5 +919,5 @@ async fn marking_ready_refuses_text_the_owner_has_not_seen() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["is_configured"], true);
+    assert_eq!(body["task"]["is_configured"], true);
 }
