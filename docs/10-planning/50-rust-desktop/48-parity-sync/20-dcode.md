@@ -22,7 +22,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** `pnpm parity --package DCode` reports 0 stubs; `cargo test --manifest-path plugins/DCode/Cargo.toml`.
 
 ### DC2 Git panel with repos nested inside the project
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `223e0c4`: `GitController::repos` + route `GET /git/repos`, `frontend/lib/gitRepos.js` (+ test), `components/SourceControl.svelte`, `components/GitGraph.svelte`, `layouts/GitLayout.svelte`, `App.svelte` repo selection, `api.js` `gitRepos`.
 - **Rust target:** `src/routes_git.rs`, `src/git.rs` (reuse the nested-repo discovery S5.9 built for quick open), frontend files above.
 - **Change:** `GET /git/repos?cwd=` lists the project root repo and nested repos with upstream's shape and order; the Git page picks a repo and every git call uses its path. Copy the frontend files whole.
