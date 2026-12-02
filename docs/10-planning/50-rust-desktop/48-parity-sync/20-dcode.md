@@ -53,7 +53,7 @@ Package build for every task that touches `src/`: `CARGO_TARGET_DIR=target/wasm-
 - **Verify:** parity clean for `AiSettingsDialog.svelte`; reload the workspace with project B active, DCode reopens on B.
 
 ### DC6 Claude models listed with versions (all OSes)
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `f2cc54b`: `Support/Ai/AiModels.php`, `Tests/Feature/AiModelsTest.php`.
 - **Rust target:** model listing in `crates/dlabs-agent` (the place S5.5 reads models from) and `plugins/DCode/src/routes_ai.rs`.
 - **Change:** port the model discovery and version labels, including the Windows paths (`%USERPROFILE%`, `.cmd` shims) under `#[cfg(windows)]`.

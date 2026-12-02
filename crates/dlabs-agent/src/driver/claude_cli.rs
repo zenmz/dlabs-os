@@ -463,7 +463,29 @@ impl AgentDriver for ClaudeCliDriver {
     }
 }
 
-/// The CLI's model menu reshaped like aichatd; entries without a value are dropped.
+/// The CLI's displayName is often just the family ("Opus") while the description leads with
+/// the version it resolves to ("Opus 5.5 · Best for..."); use that versioned lead when it matches.
+pub fn versioned_label(name: &str, description: &str, id: &str) -> String {
+    let name = name.trim();
+    let family = name.split_whitespace().next().unwrap_or("");
+    let lead = description.split(" · ").next().unwrap_or("").trim();
+    if !family.is_empty() && lead.len() > family.len() {
+        let prefix_matches = lead
+            .get(..family.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(family));
+        if prefix_matches {
+            let rest = &lead[family.len()..];
+            if rest.starts_with(char::is_whitespace)
+                && rest.trim_start().starts_with(|c: char| c.is_ascii_digit())
+            {
+                return lead.to_string();
+            }
+        }
+    }
+    if !name.is_empty() { name.to_string() } else { id.to_string() }
+}
+
+/// The CLI's model menu reshaped like aichatd; entries without a value, `"default"`, or >100 chars are dropped.
 pub fn models_from_server_info(info: &Value) -> Vec<ModelInfo> {
     info.get("models")
         .and_then(Value::as_array)
@@ -472,12 +494,14 @@ pub fn models_from_server_info(info: &Value) -> Vec<ModelInfo> {
                 .iter()
                 .filter_map(|m| {
                     let value = m.get("value").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    if value.is_empty() {
+                    if value.is_empty() || value == "default" || value.len() > 100 {
                         return None;
                     }
+                    let display = m.get("displayName").and_then(Value::as_str).unwrap_or("");
+                    let desc = m.get("description").and_then(Value::as_str).unwrap_or("").to_string();
                     Some(ModelInfo {
-                        name: m.get("displayName").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&value).to_string(),
-                        desc: m.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+                        name: versioned_label(display, &desc, &value),
+                        desc,
                         efforts: m
                             .get("supportedEffortLevels")
                             .and_then(Value::as_array)
@@ -541,5 +565,43 @@ fn apply_identity_env(cmd: &mut Command) {
     }
     if env_nonempty(home_var).is_none() {
         cmd.env(home_var, &home);
+    }
+}
+
+#[cfg(test)]
+mod models_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn label_uses_versioned_description_lead_only_for_same_family() {
+        assert_eq!(versioned_label("Opus", "Opus 5.5 · Best for everyday tasks", "opus"), "Opus 5.5");
+        assert_eq!(
+            versioned_label("Sonnet (1M context)", "Sonnet 5.5 (1M context) · Long sessions", "sonnet[1m]"),
+            "Sonnet 5.5 (1M context)"
+        );
+        assert_eq!(
+            versioned_label("Opus 5", "Newer version available · select Opus for Opus 5.5", "claude-opus-5"),
+            "Opus 5"
+        );
+        assert_eq!(versioned_label("Opus", "Opus is the most capable model", "opus"), "Opus");
+        assert_eq!(versioned_label("", "", "haiku"), "haiku");
+    }
+
+    #[test]
+    fn server_info_models_apply_version_labels_and_drop_default() {
+        let info = json!({
+            "models": [
+                { "value": "default", "displayName": "Default" },
+                { "value": "claude-opus-4-6", "displayName": "Opus", "description": "Opus 4.6 · Most capable" },
+                { "value": "haiku", "displayName": "", "description": "" }
+            ]
+        });
+        let models = models_from_server_info(&info);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "claude-opus-4-6");
+        assert_eq!(models[0].name, "Opus 4.6");
+        assert_eq!(models[1].id, "haiku");
+        assert_eq!(models[1].name, "haiku");
     }
 }
