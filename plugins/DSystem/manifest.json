@@ -11,6 +11,7 @@
     "width": 820,
     "height": 560,
     "protected": true,
+    "role": "system-settings",
     "version": "1.0.0",
     "permissions": {
         "db": true,

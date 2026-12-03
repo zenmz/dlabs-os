@@ -78,6 +78,23 @@ pub struct UpdateDockOrderPayload {
     pub hidden: Option<Value>,
 }
 
+/// Returns the single pinned dock slug (lowest-slug built-in protected plugin declaring
+/// `role: "system-settings"`). External packages claiming the flag/role are ignored.
+pub fn pinned_system_slugs(state: &AppState) -> Vec<String> {
+    let roots = state.package_roots();
+    let best = crate::packages::manifest::scan_raw_packages(roots, "plugins")
+        .into_iter()
+        .filter(|(dir, m)| {
+            roots.in_bundle(dir)
+                && m.get("headless") != Some(&Value::Bool(true))
+                && m.get("protected") == Some(&Value::Bool(true))
+                && m.get("role").and_then(Value::as_str) == Some("system-settings")
+        })
+        .filter_map(|(_, m)| m.get("slug").and_then(Value::as_str).map(ToString::to_string))
+        .min();
+    best.into_iter().collect()
+}
+
 pub async fn update_dock_order(
     State(state): State<AppState>,
     Json(payload): Json<UpdateDockOrderPayload>,
@@ -127,6 +144,7 @@ pub async fn update_dock_order(
     }
 
     // Validate hidden if present
+    let pinned = pinned_system_slugs(&state);
     let mut hidden_clean: Option<Vec<String>> = None;
     if let Some(hidden_val) = payload.hidden {
         if let Some(arr) = hidden_val.as_array() {
@@ -135,7 +153,7 @@ pub async fn update_dock_order(
 
             for item in arr {
                 if let Some(s) = item.as_str() {
-                    if s == "dsystem" {
+                    if pinned.iter().any(|p| p == s) {
                         errors.insert(
                             "hidden".to_string(),
                             vec!["The selected hidden is invalid.".to_string()],

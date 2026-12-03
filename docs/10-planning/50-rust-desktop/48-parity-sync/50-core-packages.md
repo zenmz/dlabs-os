@@ -54,7 +54,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** `pnpm install`, `pnpm build` (no network font request in the built CSS), `pnpm test:js`.
 
 ### K9 System-settings package lookup by role instead of slug
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `ebd306e6`, `84c72d1c`, `aa9a40ec` (`da2f7d28` PR #17): `Desktop.svelte`, `Launchpad.svelte`, `lib/systemOperation.js` + `__tests__/systemOperation.test.js`, `DockOrder`, `PluginManager`, `tests/Feature/Packages/SystemSettingsRoleTest.php`, `plugins/DSystem/Tests/Feature/InspectPackageTest.php`.
 - **Rust target:** `crates/dlabs-http` (`DockOrder` pinned slugs, `PluginManager` trusted `protected` flag for in-tree vs external packages, picking lowest-slug protected `role: "system-settings"` package), kernel files above.
 - **Tests to port:** `SystemSettingsRoleTest.php`, `DockOrderControllerTest.php` hunks, `systemOperation.test.js` lowest-slug case.

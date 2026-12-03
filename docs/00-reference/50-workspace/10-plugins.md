@@ -112,6 +112,10 @@ Backend, migrations, and capabilities but **no window**, so background tools get
 
 `{ "slug": "example", "icon": "code", "category": "development" }` groups apps in Launchpad only. Values: `productivity`, `development`, `communication`, `marketplace`, `system`, `other` (source: `CATEGORIES` in `resources/js/kernel/lib/launchpad.js`). Missing/unknown → **Other**.
 
+## Manifest field `role` (optional, built-in packages only)
+
+`{ "slug": "example", "protected": true, "role": "system-settings" }`: lets the kernel reach a package by what it does instead of its slug. The kernel honours a role only on a `protected` manifest. `system-settings` decides the icon pinned below the dock divider, which is excluded from reorder and hide (the server rejects hiding it). When several protected packages declare it, the lowest slug wins on both client and server. `GET /api/plugins` reports `protected` as true only for in-tree bundle packages; an external package is always `false`.
+
 ## Manifest field `license` (optional)
 
 ```json

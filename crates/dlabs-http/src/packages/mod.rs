@@ -18,7 +18,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-fn enrich_manifest(mut m: Value, package_kind: &str, package_dir: Option<&Path>) -> Value {
+fn enrich_manifest(mut m: Value, package_kind: &str, package_dir: Option<&Path>, roots: PackageRoots<'_>) -> Value {
+    let trusted_protected = package_dir.is_some_and(|dir| roots.in_bundle(dir))
+        && m.get("protected") == Some(&Value::Bool(true));
+    if let Some(obj) = m.as_object_mut() {
+        obj.insert("protected".to_string(), json!(trusted_protected));
+    }
     if let Some(slug) = m.get("slug").and_then(Value::as_str).map(|s| s.to_string()) {
         if let Some(dist) = m.get("frontend").and_then(|f| f.get("dist")).and_then(Value::as_str) {
             let norm = dist.strip_prefix("frontend/").unwrap_or(dist);
@@ -80,10 +85,11 @@ fn list_manifests(state: &AppState, kind: &str) -> Vec<(PathBuf, Value)> {
 }
 
 fn show_manifest(state: &AppState, kind: &str, slug: &str) -> Option<Value> {
+    let roots = state.package_roots();
     list_manifests(state, kind)
         .into_iter()
         .find(|(_, m)| m.get("slug").and_then(Value::as_str) == Some(slug))
-        .map(|(dir, m)| enrich_manifest(m, kind, Some(&dir)))
+        .map(|(dir, m)| enrich_manifest(m, kind, Some(&dir), roots))
 }
 
 async fn serve_frontend(state: &AppState, kind: &str, slug: &str, path: &str) -> Option<Response> {
@@ -121,11 +127,12 @@ async fn serve_package_image(state: &AppState, kind: &str, slug: &str, path: &st
 /// Returns all installed plugins for the desktop dock (`GET /api/plugins`).
 /// Packages with `headless: true` are excluded, matching Laravel's `PluginManager::all()`.
 pub async fn list_plugins(State(state): State<AppState>) -> Response {
+    let roots = state.package_roots();
     // Filter out headless: true and enrich with prebuilt frontend URLs
     let filtered: Vec<Value> = list_manifests(&state, "plugins")
         .into_iter()
         .filter(|(_, m)| !m.get("headless").and_then(Value::as_bool).unwrap_or(false))
-        .map(|(dir, m)| enrich_manifest(m, "plugins", Some(&dir)))
+        .map(|(dir, m)| enrich_manifest(m, "plugins", Some(&dir), roots))
         .collect();
 
     (StatusCode::OK, Json(filtered)).into_response()
@@ -155,9 +162,10 @@ pub async fn serve_plugin_frontend(
 
 /// Returns all installed widgets (`GET /api/widgets`).
 pub async fn list_widgets(State(state): State<AppState>) -> Response {
+    let roots = state.package_roots();
     let enriched: Vec<Value> = list_manifests(&state, "widgets")
         .into_iter()
-        .map(|(dir, m)| enrich_manifest(m, "widgets", Some(&dir)))
+        .map(|(dir, m)| enrich_manifest(m, "widgets", Some(&dir), roots))
         .collect();
 
     (StatusCode::OK, Json(enriched)).into_response()

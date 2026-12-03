@@ -5,6 +5,7 @@
     import { spaceTransition, windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows, appIsFocused, hideAllWindowsForApp } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
+    import { findSystemPackage } from '../lib/systemOperation.js';
     import { loadWidgets, reloadWidgets, widgetSurfaces } from './widgetLoader.js';
     import { widgetLayout, setWidgetHidden, isWidgetHidden, stackRailsRight, railsAreStacked, defaultWidgetLayout, applyWidgetLayout } from './widgetLayoutStore.js';
     import Window from './Window.svelte';
@@ -100,10 +101,10 @@
     // Dock auto-hides in full-screen and peeks when the pointer touches the left edge.
     let dockPeek = false;
 
-    // DSystem is pinned below the divider and excluded from drag-reorder.
-    $: baseUserApps = apps.filter((a) => a.slug !== 'dsystem');
+    // The system-settings package is pinned below the divider and excluded from drag-reorder.
+    $: baseUserApps = apps.filter((a) => a.slug !== systemApp?.slug);
     $: userApps = orderApps(baseUserApps, draftOrder ?? $dockOrder);
-    $: systemApp = apps.find((a) => a.slug === 'dsystem');
+    $: systemApp = findSystemPackage(apps);
 
     // Rail excludes user-removed apps; Launchpad gets the full list so they can be re-added.
     $: dockApps = userApps.filter((app) => !$dockHidden.includes(app.slug));
@@ -124,9 +125,9 @@
     // DOM sizes are only accurate after the next render.
     $: if (dockListEl) { dockApps; systemApp; dockScrollMode; dockCols; tick().then(onDockScroll); }
 
-    // DSystem is guarded here and in the controller: it is the only way into System Center from the rail.
+    // The system-settings package is guarded here and in the controller: it is the only way into System Center from the rail.
     function toggleDock(app) {
-        if (app.slug === 'dsystem') return;
+        if (app.slug === systemApp?.slug) return;
 
         const hidden = $dockHidden.includes(app.slug)
             ? $dockHidden.filter((s) => s !== app.slug)
@@ -719,7 +720,7 @@
         z-index: 5;
     }
 
-    /* Grid so a second column appears when one doesn't fit (computeDockLayout); divider, Launchpad icon and DSystem span a full row. */
+    /* Grid so a second column appears when one doesn't fit (computeDockLayout); divider, Launchpad icon and the system-settings icon span a full row. */
     .desktop-dock {
         position: fixed;
         top: 50%;
