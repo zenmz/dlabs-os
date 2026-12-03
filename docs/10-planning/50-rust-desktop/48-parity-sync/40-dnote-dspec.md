@@ -13,7 +13,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dnote cargo build --release --targe
 - **Verify:** screenshot: the title is a plain heading, not a glass input.
 
 ### DN1 Teamspaces shared with teammates across nodes
-- **Status:** todo
+- **Status:** done
 - **Depends on:** R1.1.
 - **Upstream:** `d92cd2f`: migrations `2026_11_30_100000_create_dnote_teamspaces_tables.php`, `2026_11_30_100001_add_teamspace_columns_to_dnote_pages_table.php`; `Models/{Teamspace,TeamspaceMember,Page}.php`; `Http/Controllers/{TeamspaceController,ContactController,PageController}.php`; `Support/{TeamspaceSharing,TeamspaceJoin,TeamspaceDoc,PageSync,SyncMailbox,Mirror,LocalNode,KeyedException}.php`; `Listeners/{DNoteSyncMailboxListener,DNoteDocListener}.php`; `Observers/PagePushObserver.php`; `Console/Commands/TeamspacesSyncCommand.php`; `lang/{en,id}/errors.php`; frontend `App.svelte`, `api.js`, `components/MembersDialog.svelte`, `lib/teamspaces.js` (+ test), `lib/tree.js`.
 - **Rust target:** `plugins/DNote/src/{teamspaces,sync}.rs`, migrations `server/migrations/0002_teamspaces.sql`, `0003_page_teamspace_columns.sql`; `p2p.inbound` handler for mailbox frames (invite/accept/decline/leave) and doc `change` frames (`fold`); `doc-join`, `doc-put-many`, `doc-delete`, `doc-entries` from R1.1; contacts from the host contact list (the same source DChat uses).

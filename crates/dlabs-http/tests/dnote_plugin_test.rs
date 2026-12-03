@@ -32,8 +32,12 @@ async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
     // Define DNote permissions
     let mut perms = PackagePermissions {
         db: true,
+        kv: true,
+        p2p: true,
         ..Default::default()
     };
+    perms.mailboxes.insert("dnote-sync".to_string());
+    perms.settings.insert("*".to_string());
     perms.files.push(FileScopePermission {
         scope: "data".to_string(),
         access: FileAccess::ReadWrite,
@@ -52,7 +56,7 @@ async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
         .await
         .expect("load dnote package");
 
-    // Run baseline migration into package database
+    // Run migrations into package database
     let pkg_db_path = workspace_root
         .join("packages")
         .join("dnote")
@@ -61,15 +65,19 @@ async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
         std::fs::create_dir_all(parent).expect("create package dir");
     }
 
-    let baseline_sql = include_str!("../../../plugins/DNote/server/migrations/0001_baseline.sql");
+    let m1 = include_str!("../../../plugins/DNote/server/migrations/0001_baseline.sql");
+    let m2 = include_str!("../../../plugins/DNote/server/migrations/0002_teamspaces.sql");
+    let m3 = include_str!("../../../plugins/DNote/server/migrations/0003_page_teamspace_columns.sql");
     let package_opt = manager.get_package("dnote").await;
     if let Some(pkg) = package_opt
         && let Some(pool) = &pkg.db_pool
     {
-        sqlx::raw_sql(baseline_sql)
-            .execute(pool)
-            .await
-            .expect("run baseline migration");
+        for sql in [m1, m2, m3] {
+            sqlx::raw_sql(sql)
+                .execute(pool)
+                .await
+                .expect("run dnote migration");
+        }
     }
 
     // Strangler proxy ownership mapping
@@ -819,4 +827,66 @@ async fn test_hapus_dari_sampah_menghapus_subtree_permanen() {
     )
     .unwrap();
     assert_eq!(trash["pages"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn test_dn1_teamspace_and_contacts_routes_sqlite() {
+    let (app, _temp) = setup_dnote_app().await;
+
+    // GET /teamspaces returns empty lists cleanly
+    let req = Request::builder()
+        .uri("/api/plugins/dnote/teamspaces")
+        .method("GET")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["teamspaces"], json!([]));
+    assert_eq!(body["invitations"], json!([]));
+
+    // GET /contacts returns empty list when no P2P node is running
+    let req = Request::builder()
+        .uri("/api/plugins/dnote/contacts")
+        .method("GET")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let contacts: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(contacts["contacts"], json!([]));
+
+    // POST /teamspaces fails with 503 dnote::errors.p2p_unavailable when no P2P node runs
+    let req = Request::builder()
+        .uri("/api/plugins/dnote/teamspaces")
+        .method("POST")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "name": "Offline Teamspace" }).to_string()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let err: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(err["key"], "dnote::errors.p2p_unavailable");
+
+    // Verify GET /pages includes new uid/teamspace_id/updated_by_name fields on newly created page
+    let req = Request::builder()
+        .uri("/api/plugins/dnote/pages")
+        .method("POST")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "title": "Page With UID" }).to_string()))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let created: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(created["page"]["uid"].as_str().is_some_and(|s| s.len() == 26));
+    assert!(created["page"]["teamspace_id"].is_null());
+    assert!(created["page"]["updated_by_name"].is_null());
 }
