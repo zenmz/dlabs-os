@@ -43,7 +43,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** parity clean; DProject tests; two-node comment check.
 
 ### DP5 Accepted project catches up; syncing state; remote changes refresh
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DP1.
 - **Upstream:** `f1c5774`, `6c1ca5f`: `Jobs/CatchUpSharedProject.php`, migration `2026_11_29_100003_add_synced_at_to_dproject_projects_table.php`, `SharingController` (sync state), `Support/{DocSync,ProjectJoin}.php`; frontend `components/SyncingState.svelte`, `hub/ProjectCard.svelte`, `shell/ProjectWindow.svelte`, `api.js`. `e296c3b`: `lib/remoteChanges.js` (+ test), `shell/ProjectWindow.svelte`.
 - **Rust target:** a guest job (`dlabs-jobs` through the SDK job API, as `reminders.rs` does) for catch-up, `doc_sync.rs`, frontend files.
