@@ -12,7 +12,7 @@ use tower::ServiceExt;
 
 const DNOTE_WASM: &[u8] = include_bytes!("../../../plugins/DNote/server/backend.wasm");
 
-async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
+async fn setup_dnote_app_full() -> (axum::Router, std::sync::Arc<dlabs_plugin_host::PluginHostManager>, tempfile::TempDir) {
     let temp_dir = tempfile::tempdir().expect("create tempdir");
     let workspace_root = temp_dir.path().to_path_buf();
 
@@ -33,6 +33,7 @@ async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
     let mut perms = PackagePermissions {
         db: true,
         kv: true,
+        bus: true,
         p2p: true,
         ..Default::default()
     };
@@ -83,9 +84,14 @@ async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
     // Strangler proxy ownership mapping
     let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())
-        .with_plugin_manager(manager);
+        .with_plugin_manager(manager.clone());
 
     let app = dlabs_http::router::create_app(state);
+    (app, manager, temp_dir)
+}
+
+async fn setup_dnote_app() -> (axum::Router, tempfile::TempDir) {
+    let (app, _manager, temp_dir) = setup_dnote_app_full().await;
     (app, temp_dir)
 }
 
@@ -889,4 +895,38 @@ async fn test_dn1_teamspace_and_contacts_routes_sqlite() {
     assert!(created["page"]["uid"].as_str().is_some_and(|s| s.len() == 26));
     assert!(created["page"]["teamspace_id"].is_null());
     assert!(created["page"]["updated_by_name"].is_null());
+}
+
+#[tokio::test]
+async fn test_dn3_pinned_blobs_extension_sqlite() {
+    let (_app, manager, _temp) = setup_dnote_app_full().await;
+
+    let pkg = manager.get_package("dnote").await.expect("loaded dnote");
+    let pool = pkg.db_pool.as_ref().expect("dnote db pool");
+    let blob_id = "a".repeat(64);
+    let content = json!({
+        "type": "doc",
+        "content": [{
+            "type": "image",
+            "attrs": { "src": format!("/api/plugins/dnote/assets/{blob_id}.png") }
+        }]
+    })
+    .to_string();
+
+    sqlx::query("INSERT INTO dnote_teamspaces (uid, name, creator_endpoint) VALUES ('01JTS000000000000000000001', 'Tim', 'ep-owner')")
+        .execute(pool)
+        .await
+        .expect("insert teamspace");
+    sqlx::query("INSERT INTO dnote_pages (uid, teamspace_id, title, content, plain_text, position) VALUES ('01JPG000000000000000000001', 1, 'Img Page', ?, '', 1)")
+        .bind(&content)
+        .execute(pool)
+        .await
+        .expect("insert teamspace page");
+
+    let pins_raw = manager
+        .dispatch_extension("dnote", "pinned-blobs", "list", "{}")
+        .await
+        .expect("dnote pinned-blobs.list extension");
+    let pins_val: Value = serde_json::from_str(&pins_raw).unwrap();
+    assert_eq!(pins_val["blobs"], json!([blob_id]));
 }

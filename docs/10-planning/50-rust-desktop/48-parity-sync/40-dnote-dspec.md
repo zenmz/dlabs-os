@@ -31,7 +31,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dnote cargo build --release --targe
 - **Verify:** DNote Rust and JS tests; two browser tabs on two nodes type in the same page and see each other's text and cursor.
 
 ### DN3 Images in teamspace pages over P2P blobs
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DN1.
 - **Upstream:** `c1d71ca`: `Support/TeamspaceAssets.php`, `Jobs/FetchTeamspaceAsset.php`, `Http/Controllers/{AssetController,PageController}.php`, `Support/PageSync.php`; frontend `lib/imageRetry.js` (+ test), `lib/editor.js`, `components/PageView.svelte`.
 - **Rust target:** `src/assets.rs` using `p2p::blob::{put,send,pull,has,mime,pin}`; a guest job for fetching missing blobs with upstream retry timing.
