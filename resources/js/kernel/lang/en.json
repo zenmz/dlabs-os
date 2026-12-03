@@ -114,6 +114,12 @@
     "backgroundPicker.status.noResults": "No results.",
     "backgroundPicker.status.prompt": "Type a keyword and press Search.",
     "backgroundPicker.usePhoto": "Use this photo",
+    "backgroundPicker.upload": "Upload from computer",
+    "backgroundPicker.status.uploading": "Uploading…",
+    "backgroundPicker.error.uploadFailed": "Upload failed: {message}",
+    "backgroundPicker.error.invalidImage": "Choose a JPG, PNG, WebP or GIF image.",
+    "backgroundPicker.error.tooLarge": "Image is {size}, maximum is {max}.",
+    "backgroundPicker.error.tooLargeUnknown": "Image is {size}, larger than the server upload limit.",
 
     "licenseGate.status.absent": "No license for this feature yet.",
     "licenseGate.status.expired": "License has expired.",

@@ -1,7 +1,7 @@
 <script>
     import { Modal, Button, Input } from '@dlabsos/ui';
     import { t, tSync } from '@dlabsos/i18n';
-    import { setBackground, resetBackground } from './backgroundStore.js';
+    import { setBackground, resetBackground, uploadBackground } from './backgroundStore.js';
 
     export let onClose = () => {};
 
@@ -48,6 +48,30 @@
         onClose();
     }
 
+    let fileInput;
+
+    const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+
+    async function onFile(event) {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        loading = true;
+        error = null;
+        try {
+            await uploadBackground(file);
+            onClose();
+        } catch (err) {
+            error = err.status === 413
+                ? tSync(err.max ? 'backgroundPicker.error.tooLarge' : 'backgroundPicker.error.tooLargeUnknown', { size: mb(err.size), max: mb(err.max) })
+                : err.status === 422
+                  ? tSync('backgroundPicker.error.invalidImage')
+                  : tSync('backgroundPicker.error.uploadFailed', { message: err.message });
+        } finally {
+            loading = false;
+        }
+    }
+
     function useDefault() {
         resetBackground();
         onClose();
@@ -69,12 +93,18 @@
                 />
             </div>
             <Button variant="primary" type="submit" disabled={loading || !query.trim()}>{$t('backgroundPicker.search')}</Button>
-            <Button on:click={useDefault}>{$t('backgroundPicker.useDefault')}</Button>
         </form>
+
+        <div class="bg-picker-actions">
+            <button type="button" class="bg-picker-link" on:click={() => fileInput.click()} disabled={loading}>{$t('backgroundPicker.upload')}</button>
+            <span class="bg-picker-sep" aria-hidden="true">·</span>
+            <button type="button" class="bg-picker-link" on:click={useDefault} disabled={loading}>{$t('backgroundPicker.useDefault')}</button>
+            <input bind:this={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden on:change={onFile} />
+        </div>
 
         <div class="bg-picker-body">
             {#if loading}
-                <p class="bg-picker-status">{$t('backgroundPicker.status.searching')}</p>
+                <p class="bg-picker-status">{searched ? $t('backgroundPicker.status.searching') : $t('backgroundPicker.status.uploading')}</p>
             {:else if error}
                 <p class="bg-picker-status bg-picker-error">{error}</p>
             {:else if searched && results.length === 0}
@@ -101,7 +131,9 @@
 </Modal>
 
 <style>
+    /* One 16px gutter on every side; outer radius xl, thumbnails md so corners nest. */
     .bg-picker {
+        --gutter: 1rem;
         width: min(42rem, 92vw);
         max-height: 80vh;
         display: flex;
@@ -118,7 +150,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 0.9rem 1.1rem 0.6rem;
+        padding: 0.75rem 0.5rem 1rem var(--gutter);
     }
 
     .bg-picker-header h2 {
@@ -131,7 +163,7 @@
     .bg-picker-search {
         display: flex;
         gap: 0.5rem;
-        padding: 0 1.1rem 0.9rem;
+        padding: 0 var(--gutter);
         align-items: center;
     }
 
@@ -139,9 +171,52 @@
         flex: 1;
     }
 
+    .bg-picker-search-field :global(input) {
+        border-radius: var(--dlabsos-radius-md);
+    }
+
+    .bg-picker-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.5rem var(--gutter) 0.75rem;
+        font-size: 0.8rem;
+    }
+
+    .bg-picker-link {
+        border: none;
+        background: none;
+        padding: 0.25rem 0;
+        font: inherit;
+        font-weight: 500;
+        color: var(--dlabsos-text);
+        cursor: pointer;
+        border-radius: var(--dlabsos-radius-sm);
+    }
+
+    .bg-picker-link:hover:not(:disabled) {
+        color: var(--dlabsos-blue);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+    .bg-picker-link:focus-visible {
+        outline: 2px solid var(--dlabsos-blue);
+        outline-offset: 2px;
+    }
+
+    .bg-picker-link:disabled {
+        color: var(--dlabsos-text-muted);
+        cursor: default;
+    }
+
+    .bg-picker-sep {
+        color: var(--dlabsos-text-muted);
+    }
+
     .bg-picker-body {
         overflow-y: auto;
-        padding: 0 1.1rem 1.1rem;
+        padding: 0 var(--gutter) var(--gutter);
     }
 
     .bg-picker-status {
@@ -158,7 +233,7 @@
     .bg-picker-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 0.6rem;
+        gap: 0.5rem;
     }
 
     .bg-picker-item {

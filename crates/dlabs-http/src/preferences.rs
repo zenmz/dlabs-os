@@ -3,8 +3,8 @@
 use crate::message::{ApiMessage, ValidationErrorResponse};
 use crate::router::AppState;
 use axum::Json;
-use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Multipart, Path as AxumPath, Query, State};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use dlabs_db::DbPool;
 use serde::{Deserialize, Serialize};
@@ -556,16 +556,68 @@ pub async fn update_window_layout(
 // Desktop Preferences: Background, Theme, Skin, Locale
 // ==========================================
 
+const WALLPAPER_DIR: &str = "wallpapers";
+const WALLPAPER_MAX_BYTES: usize = 20_480 * 1024;
+const GLASS_KEY: &str = "desktop_glass";
+
+fn wallpaper_extension(filename: Option<&str>, content_type: Option<&str>) -> Option<&'static str> {
+    let ext = filename
+        .and_then(|name| std::path::Path::new(name).extension())
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("jpg" | "jpeg") => return Some("jpg"),
+        Some("png") => return Some("png"),
+        Some("webp") => return Some("webp"),
+        Some("gif") => return Some("gif"),
+        _ => {}
+    }
+    match content_type.map(|ct| ct.split(';').next().unwrap_or("").trim()) {
+        Some("image/jpeg") => Some("jpg"),
+        Some("image/png") => Some("png"),
+        Some("image/webp") => Some("webp"),
+        Some("image/gif") => Some("gif"),
+        _ => None,
+    }
+}
+
+fn is_valid_wallpaper_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && matches!(ext, "jpg" | "jpeg" | "png" | "webp" | "gif")
+}
+
+fn wallpaper_mime(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "application/octet-stream",
+    }
+}
+
 pub async fn show_background(State(state): State<AppState>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
-        return (StatusCode::OK, Json(json!({"background": null}))).into_response();
+        return (
+            StatusCode::OK,
+            Json(json!({ "background": null, "max_upload_bytes": WALLPAPER_MAX_BYTES })),
+        )
+            .into_response();
     };
 
     let bg: Value = get_setting_json(pool, "desktop_background")
         .await
         .unwrap_or(Value::Null);
-    (StatusCode::OK, Json(json!({ "background": bg }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "background": bg, "max_upload_bytes": WALLPAPER_MAX_BYTES })),
+    )
+        .into_response()
 }
 
 pub async fn update_background(
@@ -604,6 +656,172 @@ pub async fn update_background(
 
     let _ = state.set_setting(pool, "desktop_background", &bg_value).await;
     (StatusCode::OK, Json(json!({ "background": bg_value }))).into_response()
+}
+
+pub async fn upload_background(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let mut image_bytes: Option<Vec<u8>> = None;
+    let mut image_ext: Option<&'static str> = None;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if field.name() != Some("image") {
+            continue;
+        }
+        let filename = field.file_name().map(str::to_string);
+        let content_type = field.content_type().map(str::to_string);
+        let Ok(bytes) = field.bytes().await else {
+            let mut errors = HashMap::new();
+            errors.insert(
+                "image".to_string(),
+                vec!["The image failed to upload.".to_string()],
+            );
+            return ValidationErrorResponse::new("The given data was invalid.", errors)
+                .into_response();
+        };
+        if bytes.len() > WALLPAPER_MAX_BYTES {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({
+                    "message": format!("Image exceeds the {} byte upload limit.", WALLPAPER_MAX_BYTES),
+                })),
+            )
+                .into_response();
+        }
+        image_ext = wallpaper_extension(filename.as_deref(), content_type.as_deref());
+        image_bytes = Some(bytes.to_vec());
+        break;
+    }
+
+    let (Some(bytes), Some(ext)) = (image_bytes, image_ext) else {
+        let mut errors = HashMap::new();
+        errors.insert(
+            "image".to_string(),
+            vec!["The image must be a file of type: jpg, jpeg, png, webp, gif.".to_string()],
+        );
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    };
+    if bytes.is_empty() {
+        let mut errors = HashMap::new();
+        errors.insert(
+            "image".to_string(),
+            vec!["The image field must not be empty.".to_string()],
+        );
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let dir = state.config.data_dir.join(WALLPAPER_DIR);
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let _ = tokio::fs::remove_file(entry.path()).await;
+        }
+    }
+
+    let name = format!("{}.{ext}", uuid::Uuid::new_v4());
+    if tokio::fs::write(dir.join(&name), &bytes).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    let photo = json!({
+        "full": format!("/api/desktop-preferences/background/file/{name}"),
+        "photographer": Value::Null,
+        "photographer_url": Value::Null,
+        "download_location": Value::Null,
+    });
+    let _ = state.set_setting(pool, "desktop_background", &photo).await;
+    (StatusCode::OK, Json(json!({ "background": photo }))).into_response()
+}
+
+pub async fn background_file(
+    State(state): State<AppState>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    if !is_valid_wallpaper_name(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path = state.config.data_dir.join(WALLPAPER_DIR).join(&name);
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, wallpaper_mime(&name)),
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+pub async fn show_glass(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({ "glass": null }))).into_response();
+    };
+    let glass: Value = get_setting_json(pool, GLASS_KEY)
+        .await
+        .unwrap_or(Value::Null);
+    (StatusCode::OK, Json(json!({ "glass": glass }))).into_response()
+}
+
+pub async fn update_glass(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let reset = payload
+        .get("reset")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let glass_value = if reset {
+        Value::Null
+    } else {
+        let mut errors = HashMap::new();
+        let opacity = payload.get("opacity").and_then(Value::as_f64);
+        let blur = payload.get("blur").and_then(Value::as_f64);
+        match opacity {
+            Some(v) if (0.0..=1.0).contains(&v) => {}
+            _ => {
+                errors.insert(
+                    "opacity".to_string(),
+                    vec!["The opacity must be between 0 and 1.".to_string()],
+                );
+            }
+        }
+        match blur {
+            Some(v) if (0.0..=24.0).contains(&v) => {}
+            _ => {
+                errors.insert(
+                    "blur".to_string(),
+                    vec!["The blur must be between 0 and 24.".to_string()],
+                );
+            }
+        }
+        if !errors.is_empty() {
+            return ValidationErrorResponse::new("The given data was invalid.", errors)
+                .into_response();
+        }
+        let op = ((opacity.unwrap_or(0.0) * 100.0).round()) / 100.0;
+        let bl = ((blur.unwrap_or(0.0) * 10.0).round()) / 10.0;
+        json!({
+            "opacity": op,
+            "blur": bl,
+        })
+    };
+
+    let _ = state.set_setting(pool, GLASS_KEY, &glass_value).await;
+    (StatusCode::OK, Json(json!({ "glass": glass_value }))).into_response()
 }
 
 pub async fn show_theme(State(state): State<AppState>) -> Response {

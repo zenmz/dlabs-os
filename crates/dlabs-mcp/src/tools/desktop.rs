@@ -37,6 +37,7 @@ impl Tool for DesktopGetPreferencesTool {
     async fn execute(&self, ctx: &ToolContext, _args: &Value) -> Result<ToolCallResult, ToolError> {
         let backend = ctx.backend();
         let background = backend.setting("desktop_background").await.unwrap_or(Value::Null);
+        let glass = backend.setting("desktop_glass").await.unwrap_or(Value::Null);
         let theme = backend
             .setting("desktop_theme")
             .await
@@ -45,7 +46,8 @@ impl Tool for DesktopGetPreferencesTool {
 
         Ok(ToolCallResult::json(&json!({
             "background": background,
-            "theme": theme
+            "theme": theme,
+            "glass": glass
         })))
     }
 }

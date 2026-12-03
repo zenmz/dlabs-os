@@ -13,8 +13,10 @@
     import Activity from '@lucide/svelte/icons/activity';
     import Network from '@lucide/svelte/icons/network';
     import Monitor from '@lucide/svelte/icons/monitor';
-    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PageHeader, SectionTitle, createNavHistory } from '@dlabsos/ui';
+    import { Sidebar, NavItem, SettingsList, Row, Slider, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PageHeader, SectionTitle, createNavHistory } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
+    import { glass, setGlass, resetGlass, defaultOpacity, DEFAULT_BLUR } from '@dlabsos/kernel/desktop/glassStore.js';
+    import { resolvedTheme } from '@dlabsos/kernel/desktop/themeStore.js';
     import { currentDisplay, displayMode, setDisplayMode } from '@dlabsos/kernel/desktop/displayModeStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
@@ -31,6 +33,14 @@
     const { locale, availableLocales, setLocale } = ctx.i18n;
 
     const api = createApi(ctx.apiBase);
+
+    // Liquid Glass sliders: transparency is shown as 100 - opacity%, the store keeps opacity 0..1.
+    const reducedTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+    $: glassOpacity = $glass?.opacity ?? defaultOpacity($resolvedTheme);
+    $: glassBlur = $glass?.blur ?? DEFAULT_BLUR;
+    $: glassTransparency = Math.round((1 - glassOpacity) * 100);
+    const onTransparency = (e) => setGlass({ opacity: (100 - Number(e.target.value)) / 100, blur: glassBlur });
+    const onGlassBlur = (e) => setGlass({ opacity: glassOpacity, blur: Number(e.target.value) });
 
     const CATEGORIES = [
         { key: 'widget', labelKey: 'nav.widget', icon: LayoutGrid },
@@ -264,6 +274,24 @@
                 {/each}
             </div>
 
+            <SectionTitle text={$t('appearance.glassHeading')} style="margin-top: 1.1rem;" />
+            <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
+                {reducedTransparency ? $t('appearance.glassReduced') : $t('appearance.glassDescription')}
+            </p>
+            <SettingsList>
+                <Row title={$t('appearance.glassTransparency')} value="{glassTransparency}%">
+                    <div slot="trailing" class="dsys-glass-slider" on:input={onTransparency}>
+                        <Slider value={glassTransparency} min={0} max={100} disabled={reducedTransparency} />
+                    </div>
+                </Row>
+                <Row title={$t('appearance.glassBlur')} value="{glassBlur}px">
+                    <div slot="trailing" class="dsys-glass-slider" on:input={onGlassBlur}>
+                        <Slider value={glassBlur} min={0} max={24} disabled={reducedTransparency} />
+                    </div>
+                </Row>
+            </SettingsList>
+            <button type="button" class="dsys-glass-reset" on:click={resetGlass} disabled={!$glass}>{$t('appearance.glassReset')}</button>
+
             <SectionTitle text={$t('appearance.languageHeading')} style="margin-top: 1.1rem;" />
             <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
                 {$t('appearance.languageDescription')}
@@ -399,6 +427,35 @@
         font-size: 0.7rem;
         line-height: 1.6;
         margin-top: 0.7rem;
+    }
+
+    .dsys-glass-slider {
+        width: 10rem;
+    }
+    .dsys-glass-reset {
+        margin-top: 0.5rem;
+        border: none;
+        background: none;
+        padding: 0.25rem 0;
+        font: inherit;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--dlabsos-text);
+        cursor: pointer;
+        border-radius: var(--dlabsos-radius-sm);
+    }
+    .dsys-glass-reset:hover:not(:disabled) {
+        color: var(--dlabsos-blue);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+    .dsys-glass-reset:focus-visible {
+        outline: 2px solid var(--dlabsos-blue);
+        outline-offset: 2px;
+    }
+    .dsys-glass-reset:disabled {
+        color: var(--dlabsos-text-muted);
+        cursor: default;
     }
 
     /* Skin picker: clickable cards with swatch + active indicator, reusing core tokens. */

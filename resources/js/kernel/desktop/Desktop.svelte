@@ -16,6 +16,7 @@
     import Launchpad from './Launchpad.svelte';
     import BackgroundPickerDialog from './BackgroundPickerDialog.svelte';
     import ThemeDialog from './ThemeDialog.svelte';
+    import './glassStore.js';
     import DialogHost from './DialogHost.svelte';
     import ToastHost from './ToastHost.svelte';
     import PipHost from './PipHost.svelte';

@@ -19,7 +19,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** `cargo test -p dlabs-http` (new display test); two browser tabs in extend mode keep separate window sets after reload.
 
 ### K3 Liquid Glass strength and blur settings; local background upload
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `ba3e7dc4` (`glassStore.js`, `BackgroundPickerDialog.svelte`, `Desktop.svelte`, `app.css`, `DesktopPreferencesController`, `DesktopGetPreferencesTool`, `routes/desktop.php`), `aaf65ce9` (`BackgroundPickerDialog.svelte`, `backgroundStore.js`, upload route with server size limit and browser-side compression).
 - **Rust target:** desktop preferences handlers and MCP tool in `crates/dlabs-http` (`desktop.get_preferences` gains the glass keys), background upload route storing under the data root, kernel files above.
 - **Depends on:** S1.15 (done).

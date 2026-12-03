@@ -114,6 +114,12 @@
     "backgroundPicker.status.noResults": "Tidak ada hasil.",
     "backgroundPicker.status.prompt": "Ketik kata kunci lalu tekan Cari.",
     "backgroundPicker.usePhoto": "Pakai foto ini",
+    "backgroundPicker.upload": "Upload dari komputer",
+    "backgroundPicker.status.uploading": "Mengunggah…",
+    "backgroundPicker.error.uploadFailed": "Gagal mengunggah: {message}",
+    "backgroundPicker.error.invalidImage": "Pilih gambar JPG, PNG, WebP, atau GIF.",
+    "backgroundPicker.error.tooLarge": "Ukuran gambar {size}, maksimal {max}.",
+    "backgroundPicker.error.tooLargeUnknown": "Ukuran gambar {size}, melebihi batas upload server.",
 
     "licenseGate.status.absent": "Belum ada lisensi untuk fitur ini.",
     "licenseGate.status.expired": "Lisensi sudah kedaluwarsa.",

@@ -341,10 +341,22 @@ pub fn create_app(state: AppState) -> Router {
             "/api/window-layout",
             get(preferences::show_window_layout).put(preferences::update_window_layout),
         )
-        // Desktop Preferences: background, theme, skin, locale, display-mode
+        // Desktop Preferences: background, glass, theme, skin, locale, display-mode
         .route(
             "/api/desktop-preferences/background",
             get(preferences::show_background).put(preferences::update_background),
+        )
+        .route(
+            "/api/desktop-preferences/background/upload",
+            post(preferences::upload_background),
+        )
+        .route(
+            "/api/desktop-preferences/background/file/{name}",
+            get(preferences::background_file),
+        )
+        .route(
+            "/api/desktop-preferences/glass",
+            get(preferences::show_glass).put(preferences::update_glass),
         )
         .route(
             "/api/desktop-preferences/theme",
