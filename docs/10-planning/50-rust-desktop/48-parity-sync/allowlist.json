@@ -19,5 +19,12 @@
     "status": "allowed",
     "task": "DC9",
     "reason": "Streams AI replies through frontend/lib/agentStream.js against core dlabs-agent (run.base_url) instead of termd WebSocket /agent"
+  },
+  {
+    "package": "DSpec",
+    "file": "manifest.json",
+    "status": "allowed",
+    "task": "DS2",
+    "reason": "Rust guest package release is 1.0.0 (Cargo.toml/dspec_test) and declares i18n locales for dlabs-plugin-host"
   }
 ]

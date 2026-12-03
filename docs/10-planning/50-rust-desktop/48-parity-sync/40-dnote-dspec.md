@@ -56,7 +56,7 @@ Upstream: `plugins/DSpec` remote `origin`, ref `origin/main` (`0763e5f`). Last p
 - **Verify:** DSpec tests; the member list shows the name set in DSystem.
 
 ### DS2 SRS docs and frontend convergence
-- **Status:** todo
-- **Upstream:** `9139e76` (SRS `docs/srs/dlabs-os/**`: system operations, settings replacing `.env`, DataRoot, per-package storage, encryption, fr-43..53, nfr-17..19); `ChartsEditorDialog.svelte`, catalogs.
+- **Status:** done
+- **Upstream:** `9139e76` (SRS `docs/srs/dlabs-os/**`: system operations, settings replacing `.env`, DataRoot, per-package storage, encryption, `fr-43..53`, `nfr-17..19` — note: system-volume/encrypted-storage/settings-recovery foundation parts are documented here as the sample SRS shipped with DSpec and remain outside the Rust runtime until their own kernel tasks); `ChartsEditorDialog.svelte`, catalogs.
 - **Change:** copy the SRS files into `plugins/DSpec/docs/srs/dlabs-os/` as-is (they are the spec DSpec ships as a sample; mark the foundation parts the Rust port lacks in the plan, not in the SRS); copy the dialog and catalogs.
 - **Verify:** `pnpm parity --package DSpec` exits 0; DSpec tests; `node scripts/build-package-frontend.mjs plugins/DSpec`.
