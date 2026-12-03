@@ -52,6 +52,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
         p2p: true,
         ..Default::default()
     };
+    perms.mailboxes.insert("dproject-sync".to_string());
     perms.settings.insert("*".to_string());
     perms.http.insert("*".to_string());
     perms.packages.insert("*".to_string());
@@ -93,6 +94,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
     let dproject_m4 = include_str!("../../../plugins/DProject/server/migrations/0004_notices_mailbox_unique.sql");
     let dproject_m4b = include_str!("../../../plugins/DProject/server/migrations/0004_due_reminders_key.sql");
     let dproject_m5 = include_str!("../../../plugins/DProject/server/migrations/0005_dp0_local_routes.sql");
+    let dproject_m6 = include_str!("../../../plugins/DProject/server/migrations/0006_dp1_sharing_sync.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
     for sql in [
@@ -102,6 +104,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
         dproject_m4,
         dproject_m4b,
         dproject_m5,
+        dproject_m6,
     ] {
         sqlx::raw_sql(sql)
             .execute(&dproject_pool)
@@ -1056,4 +1059,209 @@ async fn test_dproject_dp0_local_routes_sqlite() {
     let (s, wl) = call(app.clone(), "GET", "/api/plugins/dproject/people/workload".into(), None).await;
     assert_eq!(s, 200, "wl={wl}");
     assert!(!wl["weeks"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_dproject_dp1_sharing_doc_sync_and_unjoined_guard_sqlite() {
+    let (app, _tmp, manager) = setup_app().await;
+
+    async fn call(
+        app: axum::Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-dlabsos-request", "true");
+        let body = if let Some(b) = body {
+            req = req.header("content-type", "application/json");
+            Body::from(b.to_string())
+        } else {
+            Body::empty()
+        };
+        let resp = app.oneshot(req.body(body).unwrap()).await.unwrap();
+        let status = resp.status().as_u16();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let val = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            json!({ "_raw": String::from_utf8_lossy(&bytes).to_string() })
+        });
+        (status, val)
+    }
+
+    let project_uid = "11111111-1111-4111-8111-111111111111";
+    let invite_frame = json!({
+        "type": "mailbox",
+        "app": "dproject-sync",
+        "msg_type": "invite",
+        "id": "dp1-invite-test-1",
+        "sender": "owner-endpoint-hex",
+        "payload": json!({
+            "kind": "invite",
+            "project_uid": project_uid,
+            "project_name": "Shared Roadmap",
+            "owner_endpoint": "owner-endpoint-hex",
+            "role": "member"
+        }).to_string(),
+    });
+    assert!(
+        manager.dispatch_p2p_frame(&invite_frame).await.unwrap() >= 1,
+        "DProject must own dproject-sync mailbox"
+    );
+
+    // Invitations endpoint lists the pending invite; GET /projects hides unjoined mirrors.
+    let (s, inv) = call(app.clone(), "GET", "/api/plugins/dproject/sharing/invitations".into(), None).await;
+    assert_eq!(s, 200, "inv={inv}");
+    let invitations = inv["invitations"].as_array().expect("invitations");
+    assert_eq!(invitations.len(), 1);
+    let mirror_id = invitations[0]["project_id"].as_i64().unwrap();
+    assert_eq!(invitations[0]["project_uid"], project_uid);
+    assert_eq!(invitations[0]["project_name"], "Shared Roadmap");
+
+    let (s, listed) = call(app.clone(), "GET", "/api/plugins/dproject/projects".into(), None).await;
+    assert_eq!(s, 200);
+    let projects = listed.as_array().unwrap();
+    assert!(!projects.iter().any(|p| p["id"] == mirror_id));
+
+    // Unjoined guard blocks mutations with 409 while permitting GET.
+    let (s, get_mirror) = call(app.clone(), "GET", &format!("/api/plugins/dproject/projects/{mirror_id}"), None).await;
+    assert_eq!(s, 200, "get_mirror={get_mirror}");
+    assert_eq!(get_mirror["project"]["syncing"], true);
+
+    let (s, err_mut) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{mirror_id}/modules"),
+        Some(json!({ "name": "Blocked" })),
+    )
+    .await;
+    assert_eq!(s, 409, "expected 409 unjoined guard, got {s}: {err_mut}");
+
+    // Accepting while offline fails gracefully with 502 (p2p-unavailable) and leaves it unjoined.
+    let (s, err_accept) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{mirror_id}/sharing/respond"),
+        Some(json!({ "accept": true })),
+    )
+    .await;
+    assert_eq!(s, 502, "expected 502 when p2p daemon offline, got {s}: {err_accept}");
+    assert_eq!(err_accept["key"], "dproject::errors.share_failed");
+
+    // Simulate P2P doc_join completion (membership accepted) in SQLite.
+    let dproject_pool = manager
+        .get_package("dproject")
+        .await
+        .unwrap()
+        .db_pool
+        .clone()
+        .unwrap();
+    sqlx::query("UPDATE dproject_memberships SET state = 'accepted', responded_at = '2026-12-01T00:00:00Z' WHERE project_id = ?")
+        .bind(mirror_id)
+        .execute(&dproject_pool)
+        .await
+        .unwrap();
+
+    let (s, listed_after) = call(app.clone(), "GET", "/api/plugins/dproject/projects".into(), None).await;
+    assert_eq!(s, 200);
+    assert!(listed_after.as_array().unwrap().iter().any(|p| p["id"] == mirror_id));
+
+    // Verify sharing endpoint state and deliver module + task change frames via p2p.inbound -> fold into SQLite.
+    let (s, share_state) = call(
+        app.clone(),
+        "GET",
+        &format!("/api/plugins/dproject/projects/{mirror_id}/sharing"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "share_state={share_state}");
+    assert_eq!(share_state["uid"], project_uid);
+    assert_eq!(share_state["is_mirror"], true);
+
+    // sha256("dproject:11111111-1111-4111-8111-111111111111")
+    let topic = "e800dc41f6ac8e28aacf78beb0d25f83346abec53762349666057017f41ed3be";
+
+    let mod_frame = json!({
+        "type": "change",
+        "topic": topic,
+        "key": "module:mod-uid-1",
+        "value": json!({
+            "uid": "mod-uid-1",
+            "name": "Synced Module",
+            "status": "todo",
+            "sort_order": 1
+        }).to_string(),
+        "author": "owner-endpoint-hex",
+    });
+    manager
+        .dispatch_event("dproject", "p2p.inbound", &mod_frame.to_string())
+        .await
+        .expect("deliver module change frame via p2p.inbound");
+
+    let task_frame = json!({
+        "type": "change",
+        "topic": topic,
+        "key": "task:task-uid-1",
+        "value": json!({
+            "uid": "task-uid-1",
+            "module_uid": "mod-uid-1",
+            "title": "Synced From Peer",
+            "status": "todo",
+            "priority": "medium",
+            "board_order": 1
+        }).to_string(),
+        "author": "owner-endpoint-hex",
+    });
+    manager
+        .dispatch_event("dproject", "p2p.inbound", &task_frame.to_string())
+        .await
+        .expect("deliver task change frame via p2p.inbound");
+
+    let (s, get_after_sync) = call(app.clone(), "GET", &format!("/api/plugins/dproject/projects/{mirror_id}"), None).await;
+    assert_eq!(s, 200, "get_after_sync={get_after_sync}");
+    assert_eq!(get_after_sync["project"]["syncing"], false);
+    assert_eq!(get_after_sync["modules"][0]["name"], "Synced Module");
+    assert_eq!(get_after_sync["modules"][0]["tasks"][0]["title"], "Synced From Peer");
+
+    // Joined mirror now permits mutations (unjoined 409 guard lifted).
+    let (s, mod_created) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{mirror_id}/modules"),
+        Some(json!({ "name": "Allowed After Join" })),
+    )
+    .await;
+    assert_eq!(s, 201, "expected 201 after join, got {s}: {mod_created}");
+
+    // Declining a second invite while offline also reports 502 share_failed cleanly.
+    let decline_uid = "22222222-2222-4222-8222-222222222222";
+    let invite2 = json!({
+        "type": "mailbox",
+        "app": "dproject-sync",
+        "msg_type": "invite",
+        "id": "dp1-invite-test-2",
+        "sender": "owner-endpoint-hex",
+        "payload": json!({
+            "kind": "invite",
+            "project_uid": decline_uid,
+            "project_name": "Declined Roadmap",
+            "owner_endpoint": "owner-endpoint-hex",
+            "role": "viewer"
+        }).to_string(),
+    });
+    assert!(manager.dispatch_p2p_frame(&invite2).await.unwrap() >= 1);
+    let (s, inv2) = call(app.clone(), "GET", "/api/plugins/dproject/sharing/invitations".into(), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(inv2["invitations"].as_array().unwrap().len(), 1);
+    let m2_id = inv2["invitations"][0]["project_id"].as_i64().unwrap();
+    let (s, declined) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{m2_id}/sharing/respond"),
+        Some(json!({ "accept": false })),
+    )
+    .await;
+    assert_eq!(s, 502, "declined={declined}");
+    assert_eq!(declined["key"], "dproject::errors.share_failed");
 }

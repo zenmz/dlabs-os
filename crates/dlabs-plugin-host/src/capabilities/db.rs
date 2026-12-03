@@ -157,7 +157,7 @@ pub async fn query_sqlite(
     sql: &str,
     params: &[String],
 ) -> Result<Vec<QueryRow>, String> {
-    let mut q = sqlx::query(sql);
+    let mut q = sqlx::query(sql).persistent(false);
     for param in params {
         q = q.bind(param);
     }

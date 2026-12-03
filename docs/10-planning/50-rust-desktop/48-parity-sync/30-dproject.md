@@ -13,7 +13,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** `pnpm parity --package DProject` lists no stub among the handlers above; DProject Rust tests pass.
 
 ### DP1 Sharing over P2P docs: invite, accept, revoke, assignment, resync, unjoined guard
-- **Status:** todo
+- **Status:** done
 - **Depends on:** R1.1.
 - **Upstream:** `Http/Controllers/SharingController.php`, `Support/{DocSync,ProjectDoc,ProjectJoin,Present}.php`, `Http/Middleware/RefuseUnjoinedWrites.php`, `Models/{Membership,Project}.php`, `Listeners/DProjectMailboxListener.php`; commits `0f8b5b0` (Notifications menu for invitations: `hub/NotificationsScreen.svelte`, `store/invitations.svelte.js`, `shell/HubWindow.svelte`, `lib/hubState.js`), `cac74bc` (unaccepted invitations are not projects; `AssistantScope`, `PortfolioController`, `ProjectController`, `SearchController` scope), `2af2f84` (`store.svelte.js`: people added in the Hub appear in open projects), route `POST /projects/{project}/sharing/resync`.
 - **Rust target:** `src/routes.rs` (`get_sharing`, `invite_sharing`, `respond_sharing`, `revoke_sharing`, `list_invitations`, `get_assignment`, `take_over_assignment`, `notify_assignment`, new `resync_sharing`), new `src/doc_sync.rs` (fold/push of project, module, task, person keys with upstream `ProjectDoc` field lists and topic `sha256` naming), `src/notices.rs` (`p2p.inbound` now also handles `type:"change"`), migrations for memberships.
