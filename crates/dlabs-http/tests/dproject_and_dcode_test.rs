@@ -95,6 +95,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
     let dproject_m4b = include_str!("../../../plugins/DProject/server/migrations/0004_due_reminders_key.sql");
     let dproject_m5 = include_str!("../../../plugins/DProject/server/migrations/0005_dp0_local_routes.sql");
     let dproject_m6 = include_str!("../../../plugins/DProject/server/migrations/0006_dp1_sharing_sync.sql");
+    let dproject_m7 = include_str!("../../../plugins/DProject/server/migrations/0007_dp2_authors.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
     for sql in [
@@ -105,6 +106,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
         dproject_m4b,
         dproject_m5,
         dproject_m6,
+        dproject_m7,
     ] {
         sqlx::raw_sql(sql)
             .execute(&dproject_pool)
@@ -1222,9 +1224,12 @@ async fn test_dproject_dp1_sharing_doc_sync_and_unjoined_guard_sqlite() {
     assert_eq!(s, 200, "get_after_sync={get_after_sync}");
     assert_eq!(get_after_sync["project"]["syncing"], false);
     assert_eq!(get_after_sync["modules"][0]["name"], "Synced Module");
+    assert_eq!(get_after_sync["modules"][0]["created_by"], "");
+    assert_eq!(get_after_sync["modules"][0]["updated_by"], "");
     assert_eq!(get_after_sync["modules"][0]["tasks"][0]["title"], "Synced From Peer");
+    assert_eq!(get_after_sync["modules"][0]["tasks"][0]["created_by"], "");
 
-    // Joined mirror now permits mutations (unjoined 409 guard lifted).
+    // Joined mirror now permits mutations (unjoined 409 guard lifted) and stamps local creator as null.
     let (s, mod_created) = call(
         app.clone(),
         "POST",
@@ -1233,6 +1238,8 @@ async fn test_dproject_dp1_sharing_doc_sync_and_unjoined_guard_sqlite() {
     )
     .await;
     assert_eq!(s, 201, "expected 201 after join, got {s}: {mod_created}");
+    assert!(mod_created["created_by"].is_null());
+    assert!(mod_created["updated_by"].is_null());
 
     // Declining a second invite while offline also reports 502 share_failed cleanly.
     let decline_uid = "22222222-2222-4222-8222-222222222222";

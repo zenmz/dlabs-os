@@ -21,7 +21,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** DProject tests; two-node check with the Docker harness ([70-docker-test-harness](../../../00-reference/70-docker-test-harness.md)) or two dev profiles: invite, accept, edit a task on one node, it appears on the other.
 
 ### DP2 Who created and last changed each task and module
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DP1 (authors travel in the doc).
 - **Upstream:** `95d55d1`: migration `2026_11_29_100000_add_authors_to_dproject_modules_and_tasks.php`, `Observers/AuthorStampObserver.php`, `Support/{DocSync,Present,ProjectDoc}.php` author fields; frontend `components/AuthorRows.svelte`, `inspector/{Module,Task}Inspector.svelte`, `lib/{authors,nodeDirectory}.js` (+ test).
 - **Rust target:** new migration, stamping in `db_repo.rs` write paths, `doc_sync.rs`, frontend files.
