@@ -96,6 +96,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
     let dproject_m5 = include_str!("../../../plugins/DProject/server/migrations/0005_dp0_local_routes.sql");
     let dproject_m6 = include_str!("../../../plugins/DProject/server/migrations/0006_dp1_sharing_sync.sql");
     let dproject_m7 = include_str!("../../../plugins/DProject/server/migrations/0007_dp2_authors.sql");
+    let dproject_m8 = include_str!("../../../plugins/DProject/server/migrations/0008_dp3_inbox.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
     for sql in [
@@ -107,6 +108,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
         dproject_m5,
         dproject_m6,
         dproject_m7,
+        dproject_m8,
     ] {
         sqlx::raw_sql(sql)
             .execute(&dproject_pool)
@@ -498,6 +500,7 @@ async fn notices_from_the_mailbox_are_kept_listed_and_drained() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/plugins/dproject/p2p/notices")
@@ -509,6 +512,38 @@ async fn notices_from_the_mailbox_are_kept_listed_and_drained() {
         .unwrap();
     let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["notices"].as_array().unwrap().len(), 0);
+
+    // DP3: the mailbox notice was also archived in dproject_inbox and can be listed/marked read.
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dproject/inbox")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let inbox_body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(inbox_body["unread"], 1);
+    assert_eq!(inbox_body["items"][0]["kind"], "message");
+    assert_eq!(inbox_body["items"][0]["title"], "Tugas jatuh tempo");
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dproject/inbox/read")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "all": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let read_res: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(read_res["marked"], 1);
 }
 
 #[tokio::test]

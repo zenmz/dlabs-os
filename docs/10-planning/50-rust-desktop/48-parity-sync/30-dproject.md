@@ -29,7 +29,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** parity clean for the frontend files; DProject tests.
 
 ### DP3 Change notices inbox
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `a66f766`: `Http/Controllers/InboxController.php` (`GET /inbox`, `POST /inbox/read`), `Models/InboxItem.php`, migration `2026_11_29_100001_create_dproject_inbox_table.php`, `Support/{ChangeNotices,Notifier}.php`, `Listeners/DProjectMailboxListener.php`; frontend `hub/NotificationsScreen.svelte`, `lib/inboxText.js` (+ test), `shell/HubWindow.svelte`, `store/inbox.svelte.js`, `api.js`.
 - **Rust target:** `src/notices.rs` (S7.5 stores mailbox notices; extend it into the upstream inbox table and kinds, do not keep two inboxes), `src/routes.rs`, new migration.
 - **Tests to port:** `InboxTest`, `inboxText.test.js`.
