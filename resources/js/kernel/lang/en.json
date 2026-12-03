@@ -520,7 +520,7 @@
     "ui.codeBlock.plainText": "Text",
     "ui.commandPalette.placeholder": "Type a command…",
     "ui.combobox.placeholder": "Search / choose…",
-    "ui.combobox.open": "Open list",
+    "ui.combobox.choose": "Choose…",
     "ui.stepper.decrease": "Decrease",
     "ui.stepper.increase": "Increase",
     "ui.pagination.prev": "Previous",

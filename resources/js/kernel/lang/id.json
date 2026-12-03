@@ -520,7 +520,7 @@
     "ui.codeBlock.plainText": "Teks",
     "ui.commandPalette.placeholder": "Ketik perintah…",
     "ui.combobox.placeholder": "Cari / pilih…",
-    "ui.combobox.open": "Buka daftar",
+    "ui.combobox.choose": "Pilih…",
     "ui.stepper.decrease": "Kurangi",
     "ui.stepper.increase": "Tambah",
     "ui.pagination.prev": "Sebelumnya",

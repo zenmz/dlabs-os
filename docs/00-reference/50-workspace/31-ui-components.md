@@ -10,10 +10,11 @@ Props and behaviors of the barrel `resources/js/kernel/components/ui/index.js` (
 | `ButtonGroup`, `PickerButton` | Squared adjacent radii; `variant="capsule"` = rounded toolbar pill of borderless icon `Button`s (`separated` = hairlines between; the `PageHeader` back/forward pill is one); context picker (dot/icon + label + badge + chevron). |
 | `Input` / `Textarea` / `Select` | Over native elements; add binding/`invalid`/`size`. `Input bind:el`; `Input.icon` = search pill; `variant="bare"` = frameless in-place title; `variant="pill"` = rounded filled field (toolbar search). |
 | `PinInput` | `length`/`masked`/`invalid`/`size`; event `complete`. |
-| `Checkbox`, `Radio`, `Toggle`, `Slider`, `Stepper`, `Field`, `Icon`, `Rating`, `ColorPicker`, `DatePicker`, `DateRangePicker`, `FileDropzone` (event `files`) | Thin wrappers; `Field` = label+hint+error. |
+| `Checkbox`, `Radio`, `Toggle`, `Slider`, `Stepper`, `Field`, `Icon`, `Rating`, `ColorPicker`, `DatePicker`, `DateRangePicker`, `FileDropzone` (event `files`) | Thin wrappers; `Field` = label+hint+error. Checkbox/radio/range are drawn by the native baseline (same look on every OS) and keep their checked fill while focused (keyboard focus adds a blue ring); `Checkbox` passes extra attributes such as `aria-label` to its input; `Slider` sets `--dlabsos-range-pct` so the track fills up to the knob (a bare `<input type=range>` gets the fill in Firefox only). |
 | `SegmentedControl` | `bind:value`; `change` only on user selection; options `{value,label,icon?,iconOnly?}`. |
 | `CodeEditor` | [`32-code-editor.md`](32-code-editor.md). |
-| `RichTextEditor`, `Combobox` | Tiptap; bits-ui. |
+| `RichTextEditor` | Tiptap. |
+| `Combobox` | Themed alternative to `Select` (bits-ui Popover + Command): a trigger button shows the selected label, the list floats in the menu material. `options` `string[]\|{value,label}[]`, `bind:value` (keeps the option's own value type, like a bound `<select>`), `placeholder`, `size`, `disabled`, `invalid`, `id`, extra attributes on the trigger (`aria-label`). `searchable` (default `true`) adds a search box that filters on the label, not the value; use `searchable={false}` for short fixed lists such as statuses. Event `change` carries the value in `detail` (not `e.target.value` as `Select` does) and fires only when the choice changes. To let the user clear a choice, include an option whose value is `''`. |
 | `MediaPlayer` | plyr, lazy; `kind` video\|audio, `variant="voice"`, `preload`, `poster`, events `play`/`ended`/`error`; native element usable before plyr loads; icon sprite from bundle. |
 
 ## `layout/`

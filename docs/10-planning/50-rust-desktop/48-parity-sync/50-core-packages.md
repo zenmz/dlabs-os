@@ -26,7 +26,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** parity clean for `glassStore.js`, `backgroundStore.js`, `BackgroundPickerDialog.svelte`; route test for the upload limit; screenshot of a lower-transparency dock and an uploaded wallpaper.
 
 ### K4 Themed Combobox with search; checkboxes stay ticked
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `d56848d7` (`ui/primitives/Combobox.svelte`, catalogs, `31-ui-components.md`), `e677e64f` (`ui/primitives/Checkbox.svelte`, `app.css`).
 - **Verify:** parity clean for both primitives; `pnpm test:js`; DP7 depends on this.
 

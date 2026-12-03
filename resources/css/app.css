@@ -338,14 +338,23 @@
         @apply transition-colors duration-150;
     }
 
-    /* macOS Tahoe-style focus: deepens the glass + subtle border + accent caret without an outer blue ring. */
-    input:focus,
+    /* macOS Tahoe-style focus: deepens the glass + subtle border + accent caret without an outer blue ring. Drawn boxes are left out: the background would wipe their checked fill and tick. */
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
     select:focus,
     textarea:focus {
         outline: none;
         background: var(--dlabsos-glass-bg-focus);
         border-color: var(--dlabsos-glass-border);
         box-shadow: var(--dlabsos-glass-shadow);
+    }
+
+    input:is([type='checkbox'], [type='radio']):focus {
+        outline: none;
+    }
+
+    input:is([type='checkbox'], [type='radio']):focus-visible {
+        border-color: rgb(var(--dlabsos-blue-rgb) / 0.55);
+        box-shadow: 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.18);
     }
 
     button,

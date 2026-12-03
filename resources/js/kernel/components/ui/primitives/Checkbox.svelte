@@ -1,6 +1,6 @@
 <!--
   Checkbox — checkbox + label. Wraps the .dlabsos-check atom (app.css).
-  `bind:checked`; `indeterminate` for partial state. @dlabsos/ui.
+  `bind:checked`; `indeterminate` for partial state; extra attributes (aria-label, name) go to the input. @dlabsos/ui.
 -->
 <script>
     export let checked = false;
@@ -14,7 +14,7 @@
 </script>
 
 <label class:is-disabled={disabled}>
-    <input {id} type="checkbox" {disabled} bind:this={el} bind:checked on:change />
+    <input {id} type="checkbox" {disabled} {...$$restProps} bind:this={el} bind:checked on:change />
     {#if label}<span>{label}</span>{:else}<slot />{/if}
 </label>
 
