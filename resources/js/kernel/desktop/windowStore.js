@@ -142,6 +142,14 @@ export const windows = writable(initial);
 
 // Active full-screen space; null = regular desktop. Seeded from localStorage (anti-flash), overridden by the server.
 export const activeSpaceId = writable(validSpaceId(initial, loadPersistedSpaceId()));
+// macOS-style: entering/leaving full-screen zooms the window over a still desktop instead of sliding spaces
+export const spaceTransition = writable('slide');
+let spaceTransitionTimer = null;
+function setSpaceTransition(kind) {
+    clearTimeout(spaceTransitionTimer);
+    spaceTransition.set(kind);
+    spaceTransitionTimer = setTimeout(() => spaceTransition.set('slide'), 450);
+}
 
 windows.subscribe((list) => {
     try {
@@ -519,6 +527,7 @@ export function toggleFullscreen(id) {
         }),
     );
     // Entering full-screen shows its space; leaving returns to the desktop.
+    setSpaceTransition(willEnter ? 'enter' : 'exit');
     activeSpaceId.set(willEnter ? id : null);
     if (willEnter) focusWindow(id);
     saveWindowLayout();

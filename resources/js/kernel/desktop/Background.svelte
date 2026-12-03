@@ -97,8 +97,9 @@
 {/if}
 
 <style>
+    /* Absolute, not fixed: the backdrop gets a transform on space switch, which re-parents fixed children mid-slide */
     .desktop-background {
-        position: fixed;
+        position: absolute;
         inset: 0;
         overflow: hidden;
         z-index: 0;

@@ -11,6 +11,8 @@
     export let glyphSize = 22;
     // Passed from DockContextMenu (bind:open): gates the tooltip because bits-ui forces pointer-events:auto on the trigger while the menu is open, so mouseleave never fires and the tooltip would stack over the menu.
     export let menuOpen = false;
+    // 'active' | 'background' | 'minimized' | null, from appDockState()
+    export let state = null;
 
     $: IconComponent = resolveIcon(icon);
 
@@ -52,9 +54,12 @@
     on:mouseenter={() => (hovered = true)}
     on:mouseleave={() => (hovered = false)}
 >
-    <button class="desktop-dock-icon" on:click={onClick}>
+    <button class="desktop-dock-icon" on:click={onClick} aria-label={name}>
         <svelte:component this={IconComponent} size={glyphSize} strokeWidth={1.75} />
     </button>
+    {#if state}
+        <span class="desktop-dock-dot" aria-hidden="true"></span>
+    {/if}
 </div>
 
 {#if slug}
@@ -109,6 +114,19 @@
     .desktop-dock-icon:hover {
         transform: translateX(6px) scale(1.06);
         box-shadow: var(--dlabsos-liquid-shine), 0 10px 26px -8px rgb(30 41 59 / 0.45);
+    }
+
+    /* Edge-side bar: the dock hugs the left edge, so the running indicator sits left of the icon */
+    .desktop-dock-dot {
+        position: absolute;
+        left: -0.42rem;
+        top: 50%;
+        width: 3px;
+        height: 12px;
+        margin-top: -6px;
+        border-radius: 2px;
+        background: var(--dlabsos-blue);
+        pointer-events: none;
     }
 
     /* While drag-reordering the icon lifts and the tooltip hides (`dragging` → tipOpen=false) so it does not cover icons sliding into place. */

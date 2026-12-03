@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isAppFocused, isWindowFocused } from '../windowFocus.js';
+import { appDockState, isAppFocused, isWindowFocused } from '../windowFocus.js';
 
 const win = (id, pluginSlug, zIndex, extra = {}) => ({ id, pluginSlug, zIndex, minimized: false, mode: 'normal', ...extra });
 
@@ -29,4 +29,12 @@ test('fullscreen windows are focused only inside their own space', () => {
 
 test('an app with no windows is not focused', () => {
     assert.equal(isAppFocused([win('a', 'dchat', 5)], null, 'dssh'), false);
+});
+
+test('dock state: active, background, minimized, not running', () => {
+    const list = [win('a', 'dchat', 5), win('b', 'dcode', 9), win('c', 'dssh', 3, { minimized: true })];
+    assert.equal(appDockState(list, null, 'dcode'), 'active');
+    assert.equal(appDockState(list, null, 'dchat'), 'background');
+    assert.equal(appDockState(list, null, 'dssh'), 'minimized');
+    assert.equal(appDockState(list, null, 'dmarket'), null);
 });

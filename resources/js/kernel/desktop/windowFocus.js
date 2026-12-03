@@ -13,3 +13,11 @@ export function isWindowFocused(list, activeSpaceId, id) {
 export function isAppFocused(list, activeSpaceId, pluginSlug) {
     return list.some((w) => w.pluginSlug === pluginSlug && isWindowFocused(list, activeSpaceId, w.id));
 }
+
+// Dock indicator: 'active' (focused), 'background' (visible, not focused), 'minimized' (all hidden), null (not running).
+export function appDockState(list, activeSpaceId, pluginSlug) {
+    const mine = list.filter((w) => w.pluginSlug === pluginSlug);
+    if (mine.length === 0) return null;
+    if (isAppFocused(list, activeSpaceId, pluginSlug)) return 'active';
+    return mine.every((w) => w.minimized) ? 'minimized' : 'background';
+}

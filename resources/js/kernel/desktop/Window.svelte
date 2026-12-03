@@ -1,6 +1,7 @@
 <script>
-    import { mount as mountComponent, unmount as unmountComponent, onMount, onDestroy } from 'svelte';
-    import { activeSpaceId, closeWindow, focusWindow, moveWindow, openWindow, resizeWindowFromEdge, saveWindowLayout, setGestureActive, setInspectorChrome, toggleFullscreen, toggleMinimize, toggleZoom, windows } from './windowStore.js';
+    import { mount as mountComponent, unmount as unmountComponent, onMount, onDestroy, tick } from 'svelte';
+    import { flipFrom, toTarget, windowClose, windowOpen } from './windowMotion.js';
+    import { activeSpaceId, spaceTransition, closeWindow, focusWindow, moveWindow, openWindow, resizeWindowFromEdge, saveWindowLayout, setGestureActive, setInspectorChrome, toggleFullscreen, toggleMinimize, toggleZoom, windows } from './windowStore.js';
     import { loadPlugin } from './pluginLoader.js';
     import { findWindowSurface, loadWidget, reloadWidgets, widgetsReady } from './widgetLoader.js';
     import { buildCtx } from '../sdk/buildCtx.js';
@@ -64,25 +65,27 @@
     let resizeDir = null;
     let resizeStart = { x: 0, y: 0, width: 0, height: 0, left: 0, top: 0 };
 
-    // Genie minimize: shrink toward the dock icon (or opening widget)
-    const GENIE_DURATION = 320;
+    // Minimize flies to the dock icon (or the opening widget); transform + opacity only
+    let rootEl;
     let prevMinimized = win.minimized;
     let hiddenNow = win.minimized;
-    let collapsed = win.minimized;
-    let genieOrigin = '50% 100%';
-    let genieTimer = null;
+    let motion = null;
 
-    function computeGenieOrigin() {
+    function dockTargetRect() {
         const slug = win.pluginSlug ?? '';
-        const targetEl =
+        const el =
             document.querySelector(`[data-dock-slug="${CSS.escape(slug)}"]`) ??
             document.querySelector(`[data-window-source="${CSS.escape(slug)}"]`) ??
             document.querySelector('.desktop-dock');
-        if (!targetEl) return '50% 100%';
-        const target = targetEl.getBoundingClientRect();
-        const originX = ((target.left + target.width / 2 - win.x) / win.width) * 100;
-        const originY = ((target.top + target.height / 2 - win.y) / win.height) * 100;
-        return `${originX}% ${originY}%`;
+        return el?.getBoundingClientRect() ?? null;
+    }
+
+    function openOrigin() {
+        const target = dockTargetRect();
+        if (!target) return 'center';
+        const x = ((target.left + target.width / 2 - win.x) / win.width) * 100;
+        const y = ((target.top + target.height / 2 - win.y) / win.height) * 100;
+        return `${x}% ${y}%`;
     }
 
     $: if (win.minimized !== prevMinimized) {
@@ -90,17 +93,30 @@
         handleMinimizedChange(win.minimized);
     }
 
-    function handleMinimizedChange(toMinimized) {
-        clearTimeout(genieTimer);
-        genieOrigin = computeGenieOrigin();
+    async function handleMinimizedChange(toMinimized) {
+        motion?.cancel();
+        const target = dockTargetRect();
         if (toMinimized) {
-            collapsed = true;
-            genieTimer = setTimeout(() => { hiddenNow = true; }, GENIE_DURATION);
+            const anim = (motion = toTarget(rootEl, target));
+            if (anim) await anim.finished.catch(() => {});
+            if (motion !== anim || !win.minimized) return;
+            hiddenNow = true;
+            anim?.cancel();
         } else {
             hiddenNow = false;
-            collapsed = true;
-            requestAnimationFrame(() => requestAnimationFrame(() => { collapsed = false; }));
+            await tick();
+            const anim = (motion = toTarget(rootEl, target, { reverse: true }));
+            if (anim) await anim.finished.catch(() => {});
+            if (motion === anim) anim?.cancel();
         }
+    }
+
+    // Full-screen enter/exit: FLIP from the old rect, geometry itself changes instantly
+    let prevMode = win.mode;
+    $: if (win.mode !== prevMode) {
+        prevMode = win.mode;
+        const from = rootEl?.getBoundingClientRect();
+        tick().then(() => { if (!hiddenNow) flipFrom(rootEl, from); });
     }
 
     // CORE license gate; applies to all windows except the recovery surface
@@ -234,7 +250,6 @@
         if (licenseGateInstance) unmountComponent(licenseGateInstance);
         // After plugin teardown: plugins call inspector.close()/clearStatus() there, and early disposal would revive the entry
         clearChromeForWindow(win.id);
-        clearTimeout(genieTimer);
     });
 
     function startDrag(event) {
@@ -312,18 +327,22 @@
 </script>
 
 <div
+    bind:this={rootEl}
     class="desktop-window"
     class:is-minimized={hiddenNow}
-    class:is-genie-collapsed={collapsed}
+    class:is-motion-hidden={win.minimized && !hiddenNow}
     class:is-space-inert={spaceInert}
     class:is-fullscreen={isFullscreen}
     style="left:{win.x}px; top:{win.y}px; width:{win.width}px; height:{win.height}px; z-index:{win.zIndex};"
-    style:transform-origin={genieOrigin}
+    in:windowOpen={{ origin: openOrigin() }}
+    out:windowClose
     on:pointerdown={() => focusWindow(win.id)}
 >
-    <!-- Spaces slide layer, separate from the genie transform so its duration can differ; transform only when shifted -->
+    <!-- Spaces slide layer, separate from the open/minimize transform so its duration can differ; transform only when shifted -->
     <div
         class="desktop-window-slide"
+        class:is-zoom-enter={$spaceTransition === 'enter'}
+        class:is-zoom-exit={$spaceTransition === 'exit'}
         style:--space-shift="{spaceShift}vh"
         style:transform={spaceShift !== 0 ? `translateY(${spaceShift}vh)` : null}
     >
@@ -364,24 +383,21 @@
         position: absolute;
         /* Parent layer is pointer-events:none; re-enable so the window captures clicks/drags */
         pointer-events: auto;
-        transform: none;
-        opacity: 1;
-        /* Overshoot easing for the jelly/genie feel */
-        transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 260ms ease;
     }
 
-    /* Vertical space slide; slower than genie; transform:none when active keeps the GPU fast-path */
+    /* Vertical space slide; slower than minimize; transform:none when active keeps the GPU fast-path */
     .desktop-window-slide {
         position: absolute;
         inset: 0;
         transform: none;
-        transition: transform 600ms cubic-bezier(0.33, 0, 0.2, 1);
+        transition: transform 600ms cubic-bezier(0.32, 0.72, 0, 1);
     }
 
+    .desktop-window-slide.is-zoom-enter { transition: transform 0s 350ms; }
+    .desktop-window-slide.is-zoom-exit { transition: none; }
+
     /* Visual frame lives in WindowChrome; this div is geometry/state only */
-    .desktop-window.is-genie-collapsed {
-        transform: scale(0.04) skewY(8deg);
-        opacity: 0;
+    .desktop-window.is-motion-hidden {
         pointer-events: none;
     }
 

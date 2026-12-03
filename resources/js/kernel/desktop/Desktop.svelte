@@ -2,7 +2,7 @@
     import { onMount, tick } from 'svelte';
     import { t } from '@dlabsos/i18n';
     import { flip } from 'svelte/animate';
-    import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows, appIsFocused, hideAllWindowsForApp } from './windowStore.js';
+    import { spaceTransition, windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows, appIsFocused, hideAllWindowsForApp } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import { loadWidgets, reloadWidgets, widgetSurfaces } from './widgetLoader.js';
@@ -35,6 +35,7 @@
     import './themeStore.js';
     import './skinStore.js';
     import './wallpaperTone.js';
+    import { appDockState } from './windowFocus.js';
 
     let apps = [];
     let contextMenu = null;
@@ -492,6 +493,8 @@
     <!-- Backdrop = space page 0 (wallpaper + widgets); it shifts with windows so switching reads as a space change. -->
     <div
         class="desktop-backdrop"
+        class:is-zoom-enter={$spaceTransition === 'enter'}
+        class:is-zoom-exit={$spaceTransition === 'exit'}
         style:--space-shift="{desktopShift}vh"
         style:transform={desktopShift !== 0 ? `translateY(${desktopShift}vh)` : null}
     >
@@ -642,6 +645,7 @@
                         name={app.name}
                         slug={app.slug}
                         dragging={app.slug === dragSlug}
+                        state={appDockState($windows, $activeSpaceId, app.slug)}
                         {menuOpen}
                         glyphSize={dockGlyphSize}
                         onClick={() => dockClick(app)}
@@ -670,7 +674,7 @@
                 {/if}
                 {#if systemApp}
                     <DockContextMenu app={systemApp} onAddToDesktop={addDesktopIcon} let:menuOpen>
-                        <DockIcon icon={systemApp.icon ?? 'settings'} name={systemApp.name} slug={systemApp.slug} {menuOpen} glyphSize={dockGlyphSize} onClick={() => launch(systemApp)} />
+                        <DockIcon icon={systemApp.icon ?? 'settings'} name={systemApp.name} slug={systemApp.slug} state={appDockState($windows, $activeSpaceId, systemApp.slug)} {menuOpen} glyphSize={dockGlyphSize} onClick={() => launch(systemApp)} />
                     </DockContextMenu>
                 {/if}
             </div>
@@ -684,6 +688,12 @@
         position: fixed;
         inset: 0;
         overflow: clip;
+        /* Shows through the strip the backdrop uncovers while it slides */
+        background: #eaf0f6;
+    }
+
+    :global(body.desktop-body[data-theme='dark']) .desktop {
+        background: #0a0e14;
     }
 
     /* Backdrop as space page 0; same easing as .desktop-window so they move in sync. */
@@ -691,8 +701,12 @@
         position: absolute;
         inset: 0;
         transform: none;
-        transition: transform 600ms cubic-bezier(0.33, 0, 0.2, 1);
+        transition: transform 600ms cubic-bezier(0.32, 0.72, 0, 1);
     }
+
+    /* Full-screen enter: jump after the window has zoomed over the desktop; exit: jump now so the shrinking window lands on it */
+    .desktop-backdrop.is-zoom-enter { transition: transform 0s 350ms; }
+    .desktop-backdrop.is-zoom-exit { transition: none; }
 
     .desktop-windows-layer {
         position: fixed;

@@ -7,7 +7,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 ## Kernel desktop UI
 
 ### K1 Dock running indicator, macOS-style full-screen zoom, transform-only window motion
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `70a54108` (`desktop/{Desktop,DockIcon}.svelte`, `windowFocus.js` + test, catalogs), `26a5d0a9` (`desktop/{Background,Desktop,Window}.svelte`, new `windowMotion.js`, `windowStore.js`).
 - **Verify:** parity clean for `DockIcon.svelte`, `Window.svelte`, `windowMotion.js`, `windowFocus.js`; `node --test resources/js/kernel/desktop/__tests__/windowFocus.test.js`; screenshot: open apps show a dot under their dock icon; full-screen zoom keeps the wallpaper still.
 
