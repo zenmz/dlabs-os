@@ -36,7 +36,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** routes `GET /inbox`, `POST /inbox/read` present; parity clean for the frontend files; DProject tests.
 
 ### DP4 Comments reach every member of a shared project
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DP0, DP1, DP3.
 - **Upstream:** `074cf26`: migration `2026_11_29_100002_add_sync_columns_to_dproject_comments_table.php`, `Models/{Comment,InboxItem}.php`, `Support/{ChangeNotices,DocSync,Present,ProjectDoc}.php` (`comment:` keys), `components/CommentThread.svelte`, `lib/{authors,inboxText}.js`.
 - **Tests to port:** `CommentSyncTest`.

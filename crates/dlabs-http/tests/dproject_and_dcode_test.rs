@@ -97,6 +97,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
     let dproject_m6 = include_str!("../../../plugins/DProject/server/migrations/0006_dp1_sharing_sync.sql");
     let dproject_m7 = include_str!("../../../plugins/DProject/server/migrations/0007_dp2_authors.sql");
     let dproject_m8 = include_str!("../../../plugins/DProject/server/migrations/0008_dp3_inbox.sql");
+    let dproject_m9 = include_str!("../../../plugins/DProject/server/migrations/0009_dp4_comment_sync.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
     for sql in [
@@ -109,6 +110,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
         dproject_m6,
         dproject_m7,
         dproject_m8,
+        dproject_m9,
     ] {
         sqlx::raw_sql(sql)
             .execute(&dproject_pool)
@@ -1263,6 +1265,51 @@ async fn test_dproject_dp1_sharing_doc_sync_and_unjoined_guard_sqlite() {
     assert_eq!(get_after_sync["modules"][0]["updated_by"], "");
     assert_eq!(get_after_sync["modules"][0]["tasks"][0]["title"], "Synced From Peer");
     assert_eq!(get_after_sync["modules"][0]["tasks"][0]["created_by"], "");
+    let synced_task_id = get_after_sync["modules"][0]["tasks"][0]["id"].as_i64().unwrap();
+
+    // DP4: peer comment syncs over p2p.inbound with fallback author_name & remote_attachments count, and deletes cleanly.
+    let comment_frame = json!({
+        "type": "change",
+        "topic": topic,
+        "key": "comment:c-uid-1",
+        "value": json!({
+            "target": "task",
+            "target_uid": "task-uid-1",
+            "author_name": "Raien",
+            "body": "Komentar dari peer",
+            "attachments": 2,
+            "created_by": "owner-endpoint-hex",
+            "created_at": "2026-11-29 09:55:00"
+        }).to_string(),
+        "author": "owner-endpoint-hex",
+    });
+    manager
+        .dispatch_event("dproject", "p2p.inbound", &comment_frame.to_string())
+        .await
+        .expect("deliver comment change frame");
+
+    let (s, comms) = call(app.clone(), "GET", &format!("/api/plugins/dproject/tasks/{synced_task_id}/comments"), None).await;
+    assert_eq!(s, 200, "comms={comms}");
+    assert_eq!(comms.as_array().unwrap().len(), 1);
+    assert_eq!(comms[0]["body"], "Komentar dari peer");
+    assert_eq!(comms[0]["author"]["name"], "Raien");
+    assert_eq!(comms[0]["remote_attachments"], 2);
+
+    let del_comment_frame = json!({
+        "type": "change",
+        "topic": topic,
+        "key": "comment:c-uid-1",
+        "value": Value::Null,
+        "author": "owner-endpoint-hex",
+    });
+    manager
+        .dispatch_event("dproject", "p2p.inbound", &del_comment_frame.to_string())
+        .await
+        .expect("deliver comment delete frame");
+
+    let (s, comms_after) = call(app.clone(), "GET", &format!("/api/plugins/dproject/tasks/{synced_task_id}/comments"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(comms_after.as_array().unwrap().len(), 0);
 
     // Joined mirror now permits mutations (unjoined 409 guard lifted) and stamps local creator as null.
     let (s, mod_created) = call(
