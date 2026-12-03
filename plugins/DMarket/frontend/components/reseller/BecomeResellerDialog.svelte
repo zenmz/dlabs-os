@@ -47,11 +47,11 @@
             if (!res.ok) {
                 throw new Error(data.message || `HTTP ${res.status}`);
             }
-            ctx?.ui?.toast?.({ message: 'Reseller application sent', variant: 'success' });
+            ctx?.ui?.toast?.({ message: $t('reseller.applicationSent'), variant: 'success' });
             onSubmitted?.(data.agreement);
             dismiss(data.agreement);
         } catch (e) {
-            ctx?.ui?.toast?.({ message: e.message || 'Failed to apply', variant: 'danger' });
+            ctx?.ui?.toast?.({ message: e.message || $t('reseller.applyFailed'), variant: 'danger' });
         } finally {
             busy = false;
         }
@@ -66,15 +66,15 @@
     <Stack direction="row" gap={2}>
         <Field label={$t('reseller.role')} forId="dm-res-role">
             <Select id="dm-res-role" bind:value={role} options={[
-                { value: 'reseller', label: 'Reseller' },
-                { value: 'influencer', label: 'Influencer / Affiliate' },
+                { value: 'reseller', label: $t('reseller.roleReseller') },
+                { value: 'influencer', label: $t('reseller.roleInfluencer') },
             ]} />
         </Field>
         <Field label={$t('reseller.settlementMode')} forId="dm-res-mode">
             <Select id="dm-res-mode" bind:value={settlementMode} options={[
-                { value: 'consignment', label: 'Pay-Later / Consignment' },
-                { value: 'free_grant', label: 'Free Grant / Promo (Influencer)' },
-                { value: 'prepaid', label: 'Prepaid Quota' },
+                { value: 'consignment', label: $t('reseller.modePayLater') },
+                { value: 'free_grant', label: $t('reseller.modeFreePromo') },
+                { value: 'prepaid', label: $t('reseller.modePrepaid') },
             ]} />
         </Field>
     </Stack>
@@ -82,8 +82,8 @@
     <Stack direction="row" gap={2}>
         <Field label={$t('reseller.commissionType')} forId="dm-res-ctype">
             <Select id="dm-res-ctype" bind:value={commissionType} options={[
-                { value: 'percent', label: 'Percentage (%)' },
-                { value: 'fixed', label: 'Fixed Nominal' },
+                { value: 'percent', label: $t('reseller.commPercentage') },
+                { value: 'fixed', label: $t('reseller.commFixed') },
             ]} />
         </Field>
         <Field label={$t('reseller.commissionValue')} forId="dm-res-cval">
@@ -92,11 +92,11 @@
     </Stack>
 
     <Field label={$t('reseller.requestedQuota')} forId="dm-res-quota">
-        <Input id="dm-res-quota" type="number" bind:value={dynamicQuota} placeholder="Unlimited / Dynamic" />
+        <Input id="dm-res-quota" type="number" bind:value={dynamicQuota} placeholder={$t('reseller.quotaUnlimited')} />
     </Field>
 
     <Field label={$t('reseller.termsNote')} forId="dm-res-note">
-        <Textarea id="dm-res-note" rows={3} bind:value={termsNote} placeholder="Proposal / campaign notes for the store" />
+        <Textarea id="dm-res-note" rows={3} bind:value={termsNote} placeholder={$t('reseller.termsNotePlaceholder')} />
     </Field>
 
     <div class="dlabsos-modal-actions">

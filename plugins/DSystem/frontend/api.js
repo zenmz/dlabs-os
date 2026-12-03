@@ -1,3 +1,5 @@
+import { tSync } from '@dlabsos/i18n';
+
 async function request(apiBase, path, options = {}) {
     const res = await fetch(`${apiBase}${path}`, {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(options.headers || {}) },
@@ -5,7 +7,7 @@ async function request(apiBase, path, options = {}) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-        throw new Error(data?.message || `Request gagal (${res.status})`);
+        throw new Error(data?.message || tSync('errors.requestFailed', { status: res.status }, 'dsystem'));
     }
     return data;
 }
@@ -20,7 +22,7 @@ export function createApi(apiBase) {
             const res = await fetch(`${apiBase}/inspect`, { method: 'POST', headers: { Accept: 'application/json' }, body: formData });
             const data = await res.json().catch(() => null);
             if (!res.ok) {
-                throw new Error(data?.message || `Inspect gagal (${res.status})`);
+                throw new Error(data?.message || tSync('errors.inspectFailed', { status: res.status }, 'dsystem'));
             }
             return data;
         },
@@ -34,7 +36,7 @@ export function createApi(apiBase) {
             const res = await fetch(`${apiBase}/install`, { method: 'POST', headers: { Accept: 'application/json' }, body: formData });
             const data = await res.json().catch(() => null);
             if (!res.ok) {
-                throw new Error(data?.message || `Install gagal (${res.status})`);
+                throw new Error(data?.message || tSync('errors.installFailed', { status: res.status }, 'dsystem'));
             }
             return data;
         },

@@ -53,7 +53,7 @@
 
 <PageHeader title={$t('lic.title')} nav={false}>
     <svelte:fragment slot="actions">
-        <Button variant="secondary" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
+        <Button variant="secondary" icon="rotate-cw" iconOnly title={$t('lic.refresh')} on:click={refresh} />
     </svelte:fragment>
 </PageHeader>
 

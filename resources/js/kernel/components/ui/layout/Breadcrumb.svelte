@@ -6,12 +6,13 @@
 <script>
     import { createEventDispatcher } from 'svelte';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
+    import { t as tr } from '../../../lib/i18n/index.js';
 
     export let items = [];
     const dispatch = createEventDispatcher();
 </script>
 
-<nav class="dlabsos-breadcrumb" aria-label="Breadcrumb">
+<nav class="dlabsos-breadcrumb" aria-label={$tr('ui.breadcrumb.label')}>
     {#each items as item, i}
         {@const isLast = i === items.length - 1}
         <button

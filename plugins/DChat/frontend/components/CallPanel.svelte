@@ -442,7 +442,7 @@
 
 <div class="call" class:compact>
     <div class="call-head">
-        <span class="call-badge">Beta</span>
+        <span class="call-badge">{$t('ui.call.beta')}</span>
         <span class="call-title">{kind === 'screen' ? $t('ui.call.titleScreen') : kind === 'voice' ? $t('ui.call.titleVoice') : $t('ui.call.title')}{peerName ? ' · ' + peerName : ''}</span>
         <span class="call-spacer"></span>
         {#if phase === 'active'}

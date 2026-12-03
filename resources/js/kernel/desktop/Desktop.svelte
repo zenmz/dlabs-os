@@ -577,7 +577,7 @@
         type="button"
         aria-label={$t('desktop.openLaunchpad')}
         on:click={openLaunchpad}
-    >Applications</button>
+    >{$t('desktop.applications')}</button>
 
     <div
         class="desktop-windows-layer"
@@ -620,7 +620,7 @@
         <!-- Launchpad icon: pinned atop the dock outside .desktop-dock-flip, so no drag-reorder and not in dock_order. -->
         <DockIcon
             icon="layout-grid"
-            name="Applications"
+            name={$t('desktop.applications')}
             slug="launchpad"
             glyphSize={dockGlyphSize}
             onClick={openLaunchpad}

@@ -201,7 +201,7 @@
 
             <Muted>{$t('ui.compose.findHandle')}</Muted>
             <form class="cd-presence-search" on:submit|preventDefault={view.searchHandle}>
-                <Input bind:value={view.searchQuery} placeholder="Handle…" autocomplete="off" />
+                <Input bind:value={view.searchQuery} placeholder={$t('ui.compose.handlePlaceholder')} autocomplete="off" />
                 <Button type="submit" size="sm" variant="ghost"><Icon name="search" /></Button>
             </form>
             {#if view.searchError}<Muted>{view.searchError}</Muted>{/if}

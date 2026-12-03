@@ -89,7 +89,7 @@
                     <Icon name={view.uploading ? 'loader' : 'paperclip'} size={18} />
                 </button>
             {/if}
-            <button class="dcv-cbtn" on:click={() => (view.emojiOpen = !view.emojiOpen)} title="Emoji" aria-label="Emoji">
+            <button class="dcv-cbtn" on:click={() => (view.emojiOpen = !view.emojiOpen)} title={$t('ui.composer.emoji')} aria-label={$t('ui.composer.emoji')}>
                 <Icon name="smile" size={18} />
             </button>
             <Textarea bind:value={view.draft} rows={1} placeholder={view.editingMsg ? $t('ui.composer.editPlaceholder') : $t('ui.composer.placeholder')} on:keydown={view.onComposerKey} on:input={view.onComposerInput} />

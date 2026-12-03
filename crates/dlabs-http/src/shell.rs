@@ -47,6 +47,7 @@ pub async fn resolve_boot_payload(
     let mut pin_length = 6;
     let mut idle_minutes = 0;
     let mut display_name = String::new();
+    let mut boot_locale = locale.to_string();
 
     if let Some(pool) = pool {
         let rows = sqlx::query(
@@ -55,7 +56,8 @@ pub async fn resolve_boot_payload(
                 'feature_tour_seen',
                 'lock_pin',
                 'lock_idle_minutes',
-                'user_display_name'
+                'user_display_name',
+                'locale'
             )",
         )
         .fetch_all(pool.inner())
@@ -99,6 +101,14 @@ pub async fn resolve_boot_payload(
                         .and_then(|v| v.as_str().map(ToString::to_string))
                         .unwrap_or_else(|| raw_val.to_string());
                 }
+                "locale" => {
+                    let stored = parsed_json
+                        .and_then(|v| v.as_str().map(ToString::to_string))
+                        .unwrap_or_else(|| raw_val.trim_matches('"').to_string());
+                    if matches!(stored.as_str(), "en" | "id") {
+                        boot_locale = stored;
+                    }
+                }
                 _ => {}
             }
         }
@@ -113,7 +123,7 @@ pub async fn resolve_boot_payload(
         idle_minutes,
         pin_length,
         display_name,
-        locale: locale.to_string(),
+        locale: boot_locale,
         reverb,
     }
 }

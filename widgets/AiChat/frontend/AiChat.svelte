@@ -877,7 +877,7 @@
                                 </Badge>
                             </svelte:fragment>
                         </Row>
-                        <Row icon="activity" title="Daemon aichatd" description={settingsData?.connection?.daemon_running ? $t('aiChat.daemonRunning', { sessions: settingsData.connection.active_sessions, auth: settingsData.connection.auth || '-' }) : $t('aiChat.daemonDown')}>
+                        <Row icon="activity" title={$t('aiChat.daemonTitle')} description={settingsData?.connection?.daemon_running ? $t('aiChat.daemonRunning', { sessions: settingsData.connection.active_sessions, auth: settingsData.connection.auth || '-' }) : $t('aiChat.daemonDown')}>
                             <svelte:fragment slot="trailing">
                                 <Badge variant={settingsData?.connection?.daemon_running ? 'success' : 'warn'}>
                                     {settingsData?.connection?.daemon_running ? $t('aiChat.connected') : $t('aiChat.stopped')}

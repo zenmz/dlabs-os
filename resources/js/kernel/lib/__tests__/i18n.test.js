@@ -118,3 +118,12 @@ test('resolveMessage: switching activeLocale gives a different translation for t
     const id = resolveMessage({ key: 'greeting.hello', ns: 'kernel', params: { name: 'X' }, catalogs, activeLocale: 'id', fallbackLocale: 'en' });
     assert.notEqual(en, id);
 });
+
+test('ensureCatalog: remembers the namespace so a later locale switch can load it', async () => {
+    const { ensureCatalog, registerCatalogLoader, requestedNamespaces, hasCatalog } = await import('../i18n/catalogs.js');
+    registerCatalogLoader('pkg-test', 'id', async () => ({ default: { 'a.b': 'Halo' } }));
+    await ensureCatalog('pkg-test', 'en');
+    assert.ok(requestedNamespaces().includes('pkg-test'));
+    await ensureCatalog('pkg-test', 'id');
+    assert.ok(hasCatalog('pkg-test', 'id'));
+});

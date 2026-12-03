@@ -31,7 +31,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** parity clean for both primitives; `pnpm test:js`; DP7 depends on this.
 
 ### K5 i18n: remaining hardcoded strings, reviewed catalogs, catalogs reload on locale switch
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `70636e9c` (DChat, DMarket, DSystem, widgets and kernel strings into catalogs), `a7a6428e` (catalog review in every package), `a684b676` (`kernel/lib/i18n/{catalogs,index}.js` + test: reload package catalogs, bust the server locale cache, sync `<html lang>`), `lang/id/validation.php` (Indonesian validation messages, `e89a9e0d`).
 - **Rust target:** each package's `frontend/lang/*.json`, `resources/js/kernel/lang/*.json`, `resources/js/kernel/lib/i18n/*`; validation messages in `crates/dlabs-i18n/catalogs/id.json` under the keys the Rust validators use; the locale endpoint drops its cache on switch.
 - **Verify:** `node --test resources/js/kernel/lib/__tests__/i18n.test.js`; `pnpm parity --all` shows no catalog difference outside allowlisted Rust-only keys; switching to Indonesian relabels an open DChat window without reload.

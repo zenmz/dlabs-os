@@ -27,14 +27,14 @@
     let description = $state('');
     let artifactFile = $state(null);
 
-    const CATEGORY_OPTIONS = [
-        { value: 'development', label: 'Development' },
-        { value: 'productivity', label: 'Productivity' },
-        { value: 'communication', label: 'Communication' },
-        { value: 'utilities', label: 'Utilities' },
-        { value: 'operations', label: 'Operations' },
-        { value: 'system', label: 'System' },
-    ];
+    const CATEGORY_OPTIONS = $derived([
+        { value: 'development', label: $t('cat.development') },
+        { value: 'productivity', label: $t('cat.productivity') },
+        { value: 'communication', label: $t('cat.communication') },
+        { value: 'utilities', label: $t('cat.utilities') },
+        { value: 'operations', label: $t('cat.operations') },
+        { value: 'system', label: $t('cat.system') },
+    ]);
 
     const MODE_OPTIONS = $derived([
         { value: 'local', label: $t('submit.modeLocal') },
@@ -258,7 +258,7 @@
 
                 <div class="dm-form-row">
                     <Field label={$t('submit.displayName')} forId="dm-sub-name-z">
-                        <Input id="dm-sub-name-z" bind:value={displayName} placeholder="My Awesome Plugin" />
+                        <Input id="dm-sub-name-z" bind:value={displayName} placeholder={$t('submit.displayNamePlaceholder')} />
                     </Field>
                     <Field label={$t('submit.category')} forId="dm-sub-cat-z">
                         <Select id="dm-sub-cat-z" bind:value={category} options={CATEGORY_OPTIONS} />

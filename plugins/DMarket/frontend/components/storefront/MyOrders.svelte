@@ -43,14 +43,14 @@
             bind:value={statusFilter}
             options={[
                 { value: 'all', label: $t('orders.all') },
-                { value: 'submitted', label: 'Submitted' },
-                { value: 'accepted', label: 'Accepted' },
-                { value: 'payment_reported', label: 'PaymentReported' },
-                { value: 'approved', label: 'Approved' },
-                { value: 'delivered', label: 'Delivered' },
+                { value: 'submitted', label: $t('orders.statusSubmitted') },
+                { value: 'accepted', label: $t('orders.statusAccepted') },
+                { value: 'payment_reported', label: $t('orders.statusPaymentReported') },
+                { value: 'approved', label: $t('orders.statusApproved') },
+                { value: 'delivered', label: $t('orders.statusDelivered') },
             ]}
         />
-        <Button variant="secondary" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
+        <Button variant="secondary" icon="rotate-cw" iconOnly title={$t('orders.refresh')} on:click={refresh} />
     </svelte:fragment>
 </PageHeader>
 

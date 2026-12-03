@@ -168,7 +168,7 @@
                             chevron
                             on:click={() => dispatch('openStore', contact.endpoint_id)}
                         >
-                            <Badge slot="badges" variant="accent" text="Online" />
+                            <Badge slot="badges" variant="accent" text={$t('discover.online')} />
                         </Row>
                     {/each}
                 </SettingsList>

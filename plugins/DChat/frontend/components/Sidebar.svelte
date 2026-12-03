@@ -44,7 +44,7 @@
             </div>
         </div>
         <div class="dcv-self-actions">
-            <Button size="sm" variant="ghost" on:click={view.openPeerMap} title="Peer Map">
+            <Button size="sm" variant="ghost" on:click={view.openPeerMap} title={$t('ui.side.peerMap')}>
                 <Icon name="share-2" size={16} />
             </Button>
             <Button size="sm" variant="ghost" on:click={view.openComposeDialog} title={$t('ui.side.newChat')}>

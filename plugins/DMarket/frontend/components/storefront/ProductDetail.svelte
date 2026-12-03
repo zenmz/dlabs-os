@@ -58,7 +58,7 @@
             <div class="dm-detail-main">
                 <div class="dm-detail-title-row">
                     <h2>{product.name}</h2>
-                    {#if product.isBundle}<Badge variant="accent" text="Bundle -60%" />{/if}
+                    {#if product.isBundle}<Badge variant="accent" text={$t('detail.bundleBadge')} />{/if}
                     {#if product.badge}<Tag text={product.badge} />{/if}
                 </div>
                 <Muted as="p" text={product.tagline} />
@@ -67,7 +67,7 @@
                         <Avatar name={product.vendor} size={18} />
                         <span>{product.vendor}</span>
                     </button>
-                    {#if product.vendorVerified}<Badge variant="accent" text="Verified" />{/if}
+                    {#if product.vendorVerified}<Badge variant="accent" text={$t('detail.verified')} />{/if}
                     <Rating readonly value={Math.round(product.rating ?? 5)} size={13} />
                 </div>
             </div>

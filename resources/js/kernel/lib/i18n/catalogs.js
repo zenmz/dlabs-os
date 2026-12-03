@@ -4,6 +4,7 @@ import { writable } from 'svelte/store';
 const catalogs = new Map(); // locale -> Map(ns -> flat dot-key messages)
 const loaders = new Map(); // `${ns}:${locale}` -> () => Promise<module>
 const pendingLoads = new Map(); // keeps ensureCatalog idempotent
+const requested = new Set(); // namespaces some surface asked for, reloaded when the locale changes
 
 // Read by kernel `t`/`scopedT`/`availableLocales` via `derived`; bumped on each registration so subscribed stores recompute.
 export const catalogVersion = writable(0);
@@ -28,7 +29,12 @@ export function hasCatalog(ns, code) {
     return Boolean(catalogs.get(code)?.has(ns));
 }
 
+export function requestedNamespaces() {
+    return [...requested];
+}
+
 export async function ensureCatalog(ns, code) {
+    requested.add(ns);
     if (hasCatalog(ns, code)) return;
 
     const loaderKey = `${ns}:${code}`;

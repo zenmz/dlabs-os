@@ -152,10 +152,10 @@
         {:else if section === 'account'}
             <h3 class="sd-title">{$t('ui.settings.account')}</h3>
             <div class="sd-block">
-                <span class="sd-label">Nickname</span>
+                <span class="sd-label">{$t('ui.settings.nickname')}</span>
                 <!-- chrome:false (bare, no core Modal formShell): the form is built here so Enter in the nickname field saves. -->
                 <form class="sd-id-row" on:submit|preventDefault={saveNickname}>
-                    <Input bind:value={nicknameInput} on:input={() => (nicknameEdited = true)} maxlength={60} placeholder="Nickname" data-autofocus />
+                    <Input bind:value={nicknameInput} on:input={() => (nicknameEdited = true)} maxlength={60} placeholder={$t('ui.settings.nickname')} data-autofocus />
                     <Button type="submit" size="sm" variant="primary" disabled={savingNickname || !nicknameInput.trim() || nicknameInput.trim() === identity.nickname}>
                         {savingNickname ? $t('ui.settings.saving') : $t('ui.settings.save')}
                     </Button>

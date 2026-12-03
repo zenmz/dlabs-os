@@ -74,7 +74,7 @@
                     {#if product.discountPct}
                         <Badge variant="accent" text={`-${product.discountPct}%`} />
                     {:else if product.isBundle}
-                        <Tag text="Bundle" />
+                        <Tag text={$t('card.bundle')} />
                     {/if}
                 </div>
                 <Muted as="p" text={product.tagline} />

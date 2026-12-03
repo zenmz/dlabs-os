@@ -50,14 +50,14 @@
     let quotaInputs = $state({});
     let counterDrafts = $state({});
 
-    const SALES_COLUMNS = [
-        { key: 'sale_id', label: 'Sale ID' },
-        { key: 'product_id', label: 'Product' },
-        { key: 'buyer_node_pubkey', label: 'Buyer' },
-        { key: 'gross_amount_minor', label: 'Gross' },
-        { key: 'reseller_share_minor', label: 'Reseller Share' },
-        { key: 'settlement_status', label: 'Status' },
-    ];
+    const SALES_COLUMNS = $derived([
+        { key: 'sale_id', label: $t('reseller.colSaleId') },
+        { key: 'product_id', label: $t('reseller.colProduct') },
+        { key: 'buyer_node_pubkey', label: $t('reseller.colBuyer') },
+        { key: 'gross_amount_minor', label: $t('reseller.colGross') },
+        { key: 'reseller_share_minor', label: $t('reseller.colShare') },
+        { key: 'settlement_status', label: $t('reseller.colStatus') },
+    ]);
 
     const myAgreementIds = $derived(new Set(myAgreements.map((a) => a.agreement_id)));
     const storeAgreementIds = $derived(new Set(storeAgreements.map((a) => a.agreement_id)));
@@ -105,7 +105,7 @@
     async function acceptCounter(agreementId) {
         await api(`/agreements/${encodeURIComponent(agreementId)}/accept-counter`, { method: 'POST' });
         await load();
-        ctx?.ui?.toast?.({ message: 'Counter-offer accepted', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('reseller.counterAccepted'), variant: 'success' });
     }
 
     async function issueSaleOrGrant() {
@@ -119,7 +119,7 @@
         });
         buyerPubkey = '';
         await load();
-        ctx?.ui?.toast?.({ message: 'License sale / grant recorded', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('reseller.saleRecorded'), variant: 'success' });
     }
 
     async function savePolicy() {
@@ -135,7 +135,7 @@
             }),
         });
         await load();
-        ctx?.ui?.toast?.({ message: 'Store reseller policy saved', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('reseller.policySaved'), variant: 'success' });
     }
 
     function openCounterEditor(agr) {
@@ -188,13 +188,13 @@
             }),
         });
         await load();
-        ctx?.ui?.toast?.({ message: 'Dynamic quota updated', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('reseller.quotaUpdated'), variant: 'success' });
     }
 
     async function settleSale(saleId) {
         await api(`/store/sales/${encodeURIComponent(saleId)}/settle`, { method: 'POST' });
         await load();
-        ctx?.ui?.toast?.({ message: 'Commission settled', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('reseller.commissionSettled'), variant: 'success' });
     }
 
     function statusVariant(s) {
@@ -266,10 +266,10 @@
                         label: `${a.target_name} (${a.role} · ${a.settlement_mode})`,
                     }))}
                 />
-                <Input bind:value={buyerPubkey} placeholder="Buyer Node Pubkey" />
+                <Input bind:value={buyerPubkey} placeholder={$t('reseller.buyerPubkeyPlaceholder')} />
                 <Stack direction="row" gap={2}>
-                    <Input bind:value={productId} placeholder="Product ID" />
-                    <Input type="number" bind:value={grossAmount} placeholder="Gross Amount (0 for free grant)" />
+                    <Input bind:value={productId} placeholder={$t('reseller.productIdPlaceholder')} />
+                    <Input type="number" bind:value={grossAmount} placeholder={$t('reseller.grossPlaceholder')} />
                 </Stack>
                 <Button variant="primary" disabled={!selectedAgreementId || !buyerPubkey.trim()} on:click={issueSaleOrGrant}>
                     {$t('reseller.issueBtn')}
@@ -293,22 +293,22 @@
                 <Grid min="12rem" gap={2}>
                     <Field label={$t('reseller.settlementMode')} forId="dm-pol-mode">
                         <Select id="dm-pol-mode" bind:value={defaultMode} options={[
-                            { value: 'consignment', label: 'Consignment (Pay-Later)' },
-                            { value: 'free_grant', label: 'Free Grant (Influencer)' },
-                            { value: 'prepaid', label: 'Prepaid Quota' },
+                            { value: 'consignment', label: $t('reseller.modeConsignment') },
+                            { value: 'free_grant', label: $t('reseller.modeFreeGrant') },
+                            { value: 'prepaid', label: $t('reseller.modePrepaid') },
                         ]} />
                     </Field>
                     <Field label={$t('reseller.commissionType')} forId="dm-pol-ctype">
                         <Select id="dm-pol-ctype" bind:value={defaultCommType} options={[
-                            { value: 'percent', label: 'Percent (%)' },
-                            { value: 'fixed', label: 'Fixed Nominal' },
+                            { value: 'percent', label: $t('reseller.commPercent') },
+                            { value: 'fixed', label: $t('reseller.commFixed') },
                         ]} />
                     </Field>
                     <Field label={$t('reseller.commissionValue')} forId="dm-pol-cval">
                         <Input id="dm-pol-cval" type="number" bind:value={defaultCommVal} placeholder="20" />
                     </Field>
                     <Field label={$t('reseller.requestedQuota')} forId="dm-pol-quota">
-                        <Input id="dm-pol-quota" type="number" bind:value={defaultQuota} placeholder="Dynamic" />
+                        <Input id="dm-pol-quota" type="number" bind:value={defaultQuota} placeholder={$t('reseller.quotaDynamic')} />
                     </Field>
                 </Grid>
                 <div>
@@ -349,7 +349,7 @@
                                             {$t('reseller.reject')}
                                         </Button>
                                     {:else if agr.status === 'active'}
-                                        <Input size="sm" type="number" bind:value={quotaInputs[agr.agreement_id]} placeholder="New quota (blank = ∞)" />
+                                        <Input size="sm" type="number" bind:value={quotaInputs[agr.agreement_id]} placeholder={$t('reseller.newQuotaPlaceholder')} />
                                         <Button size="sm" variant="secondary" on:click={() => updateQuota(agr.agreement_id)}>
                                             {$t('reseller.setQuota')}
                                         </Button>
@@ -361,18 +361,18 @@
                                 <div class="dm-counter-box">
                                     <Grid min="10rem" gap={2}>
                                         <Select bind:value={counterDrafts[agr.agreement_id].settlement_mode} options={[
-                                            { value: 'consignment', label: 'Consignment' },
-                                            { value: 'free_grant', label: 'Free Grant' },
-                                            { value: 'prepaid', label: 'Prepaid' },
+                                            { value: 'consignment', label: $t('reseller.modeConsignmentShort') },
+                                            { value: 'free_grant', label: $t('reseller.modeFreeGrantShort') },
+                                            { value: 'prepaid', label: $t('reseller.modePrepaidShort') },
                                         ]} />
                                         <Select bind:value={counterDrafts[agr.agreement_id].commission_type} options={[
-                                            { value: 'percent', label: 'Percent (%)' },
-                                            { value: 'fixed', label: 'Fixed Nominal' },
+                                            { value: 'percent', label: $t('reseller.commPercent') },
+                                            { value: 'fixed', label: $t('reseller.commFixed') },
                                         ]} />
-                                        <Input type="number" bind:value={counterDrafts[agr.agreement_id].commission_value} placeholder="Commission" />
-                                        <Input type="number" bind:value={counterDrafts[agr.agreement_id].dynamic_quota} placeholder="Quota (blank = ∞)" />
+                                        <Input type="number" bind:value={counterDrafts[agr.agreement_id].commission_value} placeholder={$t('reseller.commissionPlaceholder')} />
+                                        <Input type="number" bind:value={counterDrafts[agr.agreement_id].dynamic_quota} placeholder={$t('reseller.quotaPlaceholder')} />
                                     </Grid>
-                                    <Input bind:value={counterDrafts[agr.agreement_id].terms_note} placeholder="Counter-offer note (optional)" />
+                                    <Input bind:value={counterDrafts[agr.agreement_id].terms_note} placeholder={$t('reseller.counterNotePlaceholder')} />
                                     <Stack direction="row" gap={2} justify="end">
                                         <Button size="sm" variant="secondary" on:click={() => closeCounterEditor(agr.agreement_id)}>
                                             {$t('reseller.cancel')}

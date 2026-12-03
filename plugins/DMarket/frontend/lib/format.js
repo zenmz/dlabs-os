@@ -3,7 +3,7 @@ import { tSync } from '@dlabsos/i18n';
 export function formatOfferPrice(offer) {
     if (!offer) return '';
     if ((offer.amount_minor ?? 0) === 0) {
-        return tSync('card.free', undefined, 'dmarket') || 'Gratis';
+        return tSync('card.free', undefined, 'dmarket');
     }
     const amount = (offer.amount_minor ?? 0).toLocaleString('id-ID');
     const prefix = offer.currency?.toUpperCase() === 'IDR' ? 'Rp ' : `${offer.currency?.toUpperCase() ?? ''} `;
@@ -77,9 +77,9 @@ export function toStorefrontCard(product, offers = [], apiBase = '/api/plugins/d
         minKernel,
         rating: product.rating ?? null,
         badge: offer
-            ? (offerPriceType(offer) === 'subscription' ? tSync('badge.subscription', undefined, 'dmarket') : 'Lifetime')
+            ? (offerPriceType(offer) === 'subscription' ? tSync('badge.subscription', undefined, 'dmarket') : tSync('badge.lifetime', undefined, 'dmarket'))
             : null,
-        vendor: product.store_name ?? offer?.store_name ?? 'Community Store',
+        vendor: product.store_name ?? offer?.store_name ?? tSync('card.communityStore', undefined, 'dmarket'),
         vendorVerified: Boolean(product.store_verified ?? offer?.store_verified ?? false),
         price: offer ? formatOfferPrice(offer) : null,
         originalPrice: offer ? formatOriginalPrice(offer) : null,

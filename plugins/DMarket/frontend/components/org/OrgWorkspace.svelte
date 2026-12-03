@@ -15,9 +15,11 @@
         Table,
         Textarea,
     } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
 
     const { ctx } = useDmarket();
+    const t = scopedT('dmarket');
     const base = `${ctx.apiBase || '/api/plugins/dmarket'}/org`;
 
     let loading = $state(false);
@@ -36,14 +38,14 @@
     let termDays = $state(365);
     let justification = $state('');
 
-    const REQUEST_COLUMNS = [
-        { key: 'request_id', label: 'Request ID' },
-        { key: 'product_id', label: 'Product' },
-        { key: 'request_type', label: 'Type' },
-        { key: 'term_days', label: 'Term (d)' },
-        { key: 'status', label: 'Status' },
-        { key: 'review_note', label: 'Note' },
-    ];
+    const REQUEST_COLUMNS = $derived([
+        { key: 'request_id', label: $t('org.colRequestId') },
+        { key: 'product_id', label: $t('org.colProduct') },
+        { key: 'request_type', label: $t('org.colType') },
+        { key: 'term_days', label: $t('org.colTerm') },
+        { key: 'status', label: $t('org.colStatus') },
+        { key: 'review_note', label: $t('org.colNote') },
+    ]);
 
     async function api(path, options = {}) {
         const res = await fetch(`${base}${path}`, {
@@ -85,13 +87,13 @@
             }),
         });
         await load();
-        ctx?.ui?.toast?.({ message: 'Join request sent to organization', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('org.joinSent'), variant: 'success' });
     }
 
     async function leaveOrg() {
         await api('/leave', { method: 'POST' });
         await load();
-        ctx?.ui?.toast?.({ message: 'Left organization', variant: 'info' });
+        ctx?.ui?.toast?.({ message: $t('org.left'), variant: 'info' });
     }
 
     async function submitRequest() {
@@ -106,75 +108,75 @@
         });
         justification = '';
         await load();
-        ctx?.ui?.toast?.({ message: 'Activation request sent to organization', variant: 'success' });
+        ctx?.ui?.toast?.({ message: $t('org.requestSent'), variant: 'success' });
     }
 
     onMount(load);
 </script>
 
-<PageHeader title="Organization Mode" nav={false} level={1}>
+<PageHeader title={$t('org.title')} nav={false} level={1}>
     <svelte:fragment slot="actions">
         {#if membership}
-            <Button variant="secondary" icon="rotate-cw" on:click={load} loading={loading}>Refresh</Button>
+            <Button variant="secondary" icon="rotate-cw" on:click={load} loading={loading}>{$t('org.refresh')}</Button>
         {/if}
     </svelte:fragment>
 </PageHeader>
 
 <Stack direction="column" gap={4}>
     {#if !membership}
-        <Card title="Enroll in an Organization">
+        <Card title={$t('org.enrollTitle')}>
             <Stack direction="column" gap={2}>
-                <Input bind:value={orgEndpointId} placeholder="Organization P2P Endpoint ID" />
-                <Input bind:value={displayName} placeholder="Your Display Name" />
-                <Input bind:value={department} placeholder="Department (optional)" />
-                <Input bind:value={inviteToken} placeholder="Invite Token (ORG-..., optional for auto-approval)" />
+                <Input bind:value={orgEndpointId} placeholder={$t('org.endpointPlaceholder')} />
+                <Input bind:value={displayName} placeholder={$t('org.displayNamePlaceholder')} />
+                <Input bind:value={department} placeholder={$t('org.departmentPlaceholder')} />
+                <Input bind:value={inviteToken} placeholder={$t('org.inviteTokenPlaceholder')} />
                 <Button variant="primary" on:click={joinOrg} disabled={!orgEndpointId.trim() || !displayName.trim()}>
-                    Join Organization
+                    {$t('org.join')}
                 </Button>
             </Stack>
         </Card>
     {:else if membership.status === 'pending'}
-        <Alert variant="warn" title="Enrollment Pending">
-            Waiting for Organization Admin ({membership.org_endpoint_id}) to approve your membership.
+        <Alert variant="warn" title={$t('org.pendingTitle')}>
+            {$t('org.pendingDesc', { id: membership.org_endpoint_id })}
         </Alert>
         <div>
-            <Button variant="secondary" on:click={leaveOrg}>Cancel Request</Button>
+            <Button variant="secondary" on:click={leaveOrg}>{$t('org.cancelRequest')}</Button>
         </div>
     {:else}
         <Card>
             <Stack direction="row" justify="between" align="center" wrap>
                 <div>
                     <strong>{membership.org_name || membership.org_endpoint_id}</strong> ·
-                    <Badge variant="success" text="Active Member" />
+                    <Badge variant="success" text={$t('org.activeMember')} />
                     <div style="font-size: 0.82rem; opacity: 0.72;">
-                        Department: {membership.department || 'General'} · Org ID: {membership.org_id || '-'}
+                        {$t('org.memberMeta', { department: membership.department || $t('org.departmentGeneral'), orgId: membership.org_id || '-' })}
                     </div>
                 </div>
-                <Button variant="danger" size="sm" on:click={leaveOrg}>Leave Organization</Button>
+                <Button variant="danger" size="sm" on:click={leaveOrg}>{$t('org.leave')}</Button>
             </Stack>
         </Card>
 
-        <Card title="Request Software / License Activation">
+        <Card title={$t('org.requestTitle')}>
             <Stack direction="column" gap={2}>
-                <Input bind:value={productId} placeholder="Product ID (e.g. dlabsos-core, dlabsos-dkit)" />
+                <Input bind:value={productId} placeholder={$t('org.productIdPlaceholder')} />
                 <Stack direction="row" gap={2}>
                     <Select bind:value={requestType} options={[
-                        { value: 'issue', label: 'New Activation' },
-                        { value: 'renew', label: 'Renewal' },
-                        { value: 'migrate', label: 'Device Migration' },
+                        { value: 'issue', label: $t('org.typeIssue') },
+                        { value: 'renew', label: $t('org.typeRenew') },
+                        { value: 'migrate', label: $t('org.typeMigrate') },
                     ]} />
-                    <Input type="number" bind:value={termDays} placeholder="Term (days)" />
+                    <Input type="number" bind:value={termDays} placeholder={$t('org.termPlaceholder')} />
                 </Stack>
-                <Textarea bind:value={justification} placeholder="Business justification / project note" />
+                <Textarea bind:value={justification} placeholder={$t('org.justificationPlaceholder')} />
                 <Button variant="primary" on:click={submitRequest} disabled={!productId.trim()}>
-                    Submit Request to {membership.org_name || 'Organization'}
+                    {$t('org.submitRequest', { name: membership.org_name || $t('org.organizationFallback') })}
                 </Button>
             </Stack>
         </Card>
 
-        <SectionTitle text="My Organization Requests" />
+        <SectionTitle text={$t('org.myRequests')} />
         {#if requests.length === 0}
-            <EmptyState title="No Requests Yet" description="Submit a request above and track Org & DLabs activation status here." />
+            <EmptyState title={$t('org.emptyTitle')} description={$t('org.emptyDesc')} />
         {:else}
             <Card flush>
                 <Table

@@ -3,9 +3,9 @@
 // Catalogs are FLAT dot-key objects (e.g. {"apiError.generic": "..."}), not nested; format.js looks keys up verbatim.
 import { derived, get, writable } from 'svelte/store';
 import { resolveMessage } from './format.js';
-import { catalogVersion, ensureCatalog, registerCatalog, registerCatalogLoader, snapshotCatalogs, availableLocalesFromCatalogs } from './catalogs.js';
+import { catalogVersion, ensureCatalog as ensureOne, registerCatalog, registerCatalogLoader, snapshotCatalogs, availableLocalesFromCatalogs, requestedNamespaces } from './catalogs.js';
 
-export { registerCatalog, registerCatalogLoader, ensureCatalog };
+export { registerCatalog, registerCatalogLoader };
 
 const FALLBACK_LOCALE = 'en';
 const STORAGE_KEY = 'workspace.locale.v1';
@@ -30,12 +30,20 @@ function loadInitialLocale() {
 
 export const locale = writable(loadInitialLocale());
 
+// Loads the fallback too: a package id.json may lack keys, and they must resolve to en, not the raw key.
+export function ensureCatalog(ns, code) {
+    return Promise.all([ensureOne(ns, code), code === FALLBACK_LOCALE ? null : ensureOne(ns, FALLBACK_LOCALE)]);
+}
+
 locale.subscribe((value) => {
     try {
         localStorage.setItem(STORAGE_KEY, value);
     } catch {
         // localStorage unavailable — the locale just is not persisted in the local cache.
     }
+    if (typeof document !== 'undefined') document.documentElement.lang = value;
+    // Package catalogs are lazy per locale; already-mounted windows/widgets would otherwise keep showing the old language.
+    for (const ns of requestedNamespaces()) ensureCatalog(ns, value);
 });
 
 // Backend persistence (Setting) lives in desktop/localeStore.js; this module is only the runtime source of truth.

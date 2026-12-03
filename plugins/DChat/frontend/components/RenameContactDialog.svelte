@@ -36,7 +36,7 @@
     <Muted>{$t('ui.rename.localOnly', { name: conv.title })}</Muted>
     <!-- data-autofocus="select": same focus mechanism as core Modal (select-all like a native rename). -->
     <Input bind:value placeholder={conv.title || shortId(conv.cid)} data-autofocus="select" />
-    <Toggle checked={autoConnect} label="Auto-connect" on:change={toggleAutoConnect} />
+    <Toggle checked={autoConnect} label={$t('ui.rename.autoConnectLabel')} on:change={toggleAutoConnect} />
     <Muted>{$t('ui.rename.autoConnect')}</Muted>
     <div class="rc-actions">
         <!-- Only Save is the submit; "Remove override" stays click-only (type="button"). -->
