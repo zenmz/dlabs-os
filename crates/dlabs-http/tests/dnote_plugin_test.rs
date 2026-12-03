@@ -48,7 +48,7 @@ async fn setup_dnote_app_full() -> (axum::Router, std::sync::Arc<dlabs_plugin_ho
     manager
         .load_package_with_options(
             "dnote",
-            "0.1.0",
+            "0.2.0",
             DNOTE_WASM,
             Some(PackageLimits::default()),
             Some(perms),

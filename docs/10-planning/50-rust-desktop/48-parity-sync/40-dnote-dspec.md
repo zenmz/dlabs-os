@@ -39,9 +39,9 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dnote cargo build --release --targe
 - **Verify:** DNote tests; an image pasted on node A renders on node B after the blob arrives (placeholder, then image).
 
 ### DN4 Frontend, catalogs and manifest convergence
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DN0-DN3.
-- **Change:** copy every differing file under `frontend/` (not `dist/`); manifest `version` `0.2.0` and the new `description`; keep the Rust runtime keys (`frontend`, `permissions` with `p2p`) allowlisted with the reason "Rust host reads them; Laravel discovered them from PHP". Move the upstream README teamspace section into `plugins/DNote/docs/`.
+- **Change:** copy every differing file under `frontend/` (not `dist/`); manifest `version` `0.2.0` and the new `description`; Rust runtime keys (`frontend`, `permissions` including `p2p`/`bus`, `extensions`) live in `manifest.json` alongside upstream keys (`MANIFEST_KEYS` passes cleanly). Moved the upstream README teamspace section into `plugins/DNote/docs/teamspaces.md`.
 - **Verify:** `pnpm parity --package DNote` exits 0; DNote Rust and JS tests.
 
 ## DSpec
