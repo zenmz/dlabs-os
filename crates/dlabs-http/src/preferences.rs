@@ -380,6 +380,116 @@ fn widget_layout_number(value: &Value) -> Option<f64> {
 // Window Layout
 // ==========================================
 
+const PRIMARY_DISPLAY: &str = "1";
+const DISPLAY_MODE_KEY: &str = "desktop_display_mode";
+
+fn is_valid_display_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 16 && s.chars().all(|c| c.is_ascii_digit())
+}
+
+fn is_valid_tab_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn validate_optional_display(
+    payload: &Value,
+    field: &str,
+    errors: &mut HashMap<String, Vec<String>>,
+) -> Option<String> {
+    match payload.get(field) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if is_valid_display_id(s) => Some(s.clone()),
+        Some(_) => {
+            errors.insert(
+                field.to_string(),
+                vec![format!("The {field} format is invalid.")],
+            );
+            None
+        }
+    }
+}
+
+fn merge_display(current: &Value, display: &str, mut incoming: Value) -> Value {
+    let existing_windows = current
+        .get("windows")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut merged: Vec<Value> = existing_windows
+        .into_iter()
+        .filter(|w| {
+            w.as_object()
+                .map(|obj| {
+                    obj.get("display")
+                        .and_then(Value::as_str)
+                        .unwrap_or(PRIMARY_DISPLAY)
+                        != display
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+
+    if let Some(incoming_windows) = incoming.get_mut("windows").and_then(Value::as_array_mut) {
+        for win in incoming_windows.drain(..) {
+            if let Value::Object(mut obj) = win {
+                if !obj.get("display").is_some_and(Value::is_string) {
+                    obj.insert("display".to_string(), Value::String(display.to_string()));
+                }
+                merged.push(Value::Object(obj));
+            }
+        }
+    }
+
+    let mut spaces = current
+        .get("activeSpaces")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let has_active_spaces = current
+        .as_object()
+        .is_some_and(|o| o.contains_key("activeSpaces"));
+    if !has_active_spaces
+        && let Some(active) = current.get("activeSpace").filter(|v| !v.is_null())
+    {
+        spaces.insert(PRIMARY_DISPLAY.to_string(), active.clone());
+    }
+    let incoming_active = incoming.get("activeSpace").cloned().unwrap_or(Value::Null);
+    spaces.insert(display.to_string(), incoming_active);
+
+    let primary_space = spaces
+        .get(PRIMARY_DISPLAY)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let viewport = incoming
+        .get("viewport")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .or_else(|| current.get("viewport").cloned())
+        .unwrap_or(Value::Null);
+
+    json!({
+        "windows": merged,
+        "activeSpace": primary_space,
+        "activeSpaces": Value::Object(spaces),
+        "viewport": viewport,
+    })
+}
+
+async fn current_display_mode(state: &AppState) -> String {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return "mirror".to_string();
+    };
+    get_setting_raw(pool, DISPLAY_MODE_KEY)
+        .await
+        .map(|s| s.trim_matches('"').to_string())
+        .filter(|s| matches!(s.as_str(), "mirror" | "extend"))
+        .unwrap_or_else(|| "mirror".to_string())
+}
+
 pub async fn show_window_layout(State(state): State<AppState>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
@@ -401,22 +511,37 @@ pub async fn update_window_layout(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
+    let mut errors = HashMap::new();
     if !payload.get("windows").is_some_and(Value::is_array) {
-        let mut errors = HashMap::new();
         errors.insert(
             "windows".to_string(),
             vec!["The windows field is required.".to_string()],
         );
+    }
+    let display = validate_optional_display(&payload, "display", &mut errors);
+    if !errors.is_empty() {
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
 
     let origin_id = payload
         .as_object_mut()
         .and_then(|obj| obj.remove("originId"));
+    if let Some(obj) = payload.as_object_mut() {
+        obj.remove("display");
+    }
 
-    let _ = state.set_setting(pool, "window_layout", &payload).await;
+    let stored = if let Some(display_id) = display.as_deref() {
+        let current = get_setting_json(pool, "window_layout")
+            .await
+            .unwrap_or_else(|| json!({}));
+        merge_display(&current, display_id, payload)
+    } else {
+        payload
+    };
 
-    let mut broadcast_data = payload.clone();
+    let _ = state.set_setting(pool, "window_layout", &stored).await;
+
+    let mut broadcast_data = stored.clone();
     if let (Some(obj), Some(oid)) = (broadcast_data.as_object_mut(), origin_id) {
         obj.insert("originId".to_string(), oid);
     }
@@ -424,7 +549,7 @@ pub async fn update_window_layout(
         .broadcast("window-layout", "window-layout.updated", &broadcast_data)
         .await;
 
-    (StatusCode::OK, Json(payload)).into_response()
+    (StatusCode::OK, Json(stored)).into_response()
 }
 
 // ==========================================
@@ -570,6 +695,99 @@ pub async fn update_skin(State(state): State<AppState>, Json(payload): Json<Valu
 
     let _ = state.set_setting(pool, "desktop_skin", &skin).await;
     (StatusCode::OK, Json(json!({ "skin": skin }))).into_response()
+}
+
+pub async fn show_display_mode(State(state): State<AppState>) -> Response {
+    let mode = current_display_mode(&state).await;
+    (StatusCode::OK, Json(json!({ "mode": mode }))).into_response()
+}
+
+pub async fn update_display_mode(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let mode = payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(mode, "mirror" | "extend") {
+        let mut errors = HashMap::new();
+        errors.insert(
+            "mode".to_string(),
+            vec!["The selected mode is invalid.".to_string()],
+        );
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let _ = state.set_setting(pool, DISPLAY_MODE_KEY, &mode).await;
+    (StatusCode::OK, Json(json!({ "mode": mode }))).into_response()
+}
+
+pub async fn heartbeat_display(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let mut errors = HashMap::new();
+    let tab_id = match payload.get("tabId").and_then(Value::as_str) {
+        Some(s) if is_valid_tab_id(s) => s,
+        _ => {
+            errors.insert(
+                "tabId".to_string(),
+                vec!["The tabId field is invalid.".to_string()],
+            );
+            ""
+        }
+    };
+    let held = validate_optional_display(&payload, "display", &mut errors);
+    let preferred = validate_optional_display(&payload, "preferred", &mut errors);
+    if !errors.is_empty() {
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let mode = current_display_mode(&state).await;
+    if mode != "extend" {
+        state.display_registry.release(tab_id);
+        return (StatusCode::OK, Json(json!({ "mode": mode, "display": null }))).into_response();
+    }
+
+    let display = state
+        .display_registry
+        .heartbeat(tab_id, held.as_deref(), preferred.as_deref());
+    (
+        StatusCode::OK,
+        Json(json!({
+            "mode": mode,
+            "display": display,
+            "ttl": crate::display_registry::TTL_SECONDS,
+        })),
+    )
+        .into_response()
+}
+
+pub async fn release_display(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let Some(tab_id) = payload
+        .get("tabId")
+        .and_then(Value::as_str)
+        .filter(|s| is_valid_tab_id(s))
+    else {
+        let mut errors = HashMap::new();
+        errors.insert(
+            "tabId".to_string(),
+            vec!["The tabId field is invalid.".to_string()],
+        );
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    };
+
+    state.display_registry.release(tab_id);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 pub async fn show_locale(State(state): State<AppState>) -> Response {

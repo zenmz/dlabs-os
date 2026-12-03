@@ -202,6 +202,7 @@
     "desktop.exitFullscreen": "Keluar layar penuh",
     "desktop.exitFullscreenFailed": "Gagal keluar dari layar penuh.",
     "desktop.fullscreenDenied": "Browser menolak masuk layar penuh.",
+    "display.tabTitle": "{base} · Desktop {n}",
     "desktop.widgetLoadFailed": "Widget gagal dimuat: {message}",
     "desktop.pluginNotFound": "Plugin \"{slug}\" tidak ditemukan di plugins/",
     "desktop.widgetNotFound": "Widget \"{slug}\" tidak ditemukan di widgets/",

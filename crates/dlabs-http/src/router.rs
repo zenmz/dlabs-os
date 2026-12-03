@@ -48,6 +48,8 @@ pub struct AppState {
     pub pinned_blobs: Arc<crate::p2p_pins::PinnedBlobRegistry>,
     /// Wakes the P2P inbound loop after a package loads or unloads, so its frames are drained now instead of on the next tick.
     pub package_refresh: Arc<tokio::sync::Notify>,
+    /// Tracks browser tab -> desktop claims in `extend` display mode (upstream `DisplayRegistry`).
+    pub display_registry: Arc<crate::display_registry::DisplayRegistry>,
 }
 
 /// Integration hook for desktop app updater (e.g. Tauri updater plugin) in non-git checkout environments.
@@ -115,6 +117,7 @@ impl AppState {
             desktop_updater: None,
             pinned_blobs: Arc::new(crate::p2p_pins::PinnedBlobRegistry::default()),
             package_refresh: Arc::new(tokio::sync::Notify::new()),
+            display_registry: Arc::new(crate::display_registry::DisplayRegistry::default()),
         }
     }
 
@@ -325,12 +328,20 @@ pub fn create_app(state: AppState) -> Router {
             "/api/widget-layout",
             get(preferences::show_widget_layout).put(preferences::update_widget_layout),
         )
-        // Window Layout
+        // Window Layout & Multi-Display (extend mode)
+        .route(
+            "/api/displays/heartbeat",
+            post(preferences::heartbeat_display),
+        )
+        .route(
+            "/api/displays/release",
+            post(preferences::release_display),
+        )
         .route(
             "/api/window-layout",
             get(preferences::show_window_layout).put(preferences::update_window_layout),
         )
-        // Desktop Preferences: background, theme, skin, locale
+        // Desktop Preferences: background, theme, skin, locale, display-mode
         .route(
             "/api/desktop-preferences/background",
             get(preferences::show_background).put(preferences::update_background),
@@ -346,6 +357,10 @@ pub fn create_app(state: AppState) -> Router {
         .route(
             "/api/desktop-preferences/locale",
             get(preferences::show_locale).put(preferences::update_locale),
+        )
+        .route(
+            "/api/desktop-preferences/display-mode",
+            get(preferences::show_display_mode).put(preferences::update_display_mode),
         )
         // Themes
         .route("/api/themes", get(preferences::list_themes))

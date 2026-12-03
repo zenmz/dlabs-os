@@ -4,6 +4,7 @@ pub mod agent_mesh;
 pub mod agent_mesh_runtime;
 pub mod ai_routes;
 pub mod core_provider;
+pub mod display_registry;
 pub mod health;
 pub mod jobs;
 pub mod licensing_routes;

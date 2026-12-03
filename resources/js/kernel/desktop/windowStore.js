@@ -6,6 +6,7 @@ import { createSerialSaver } from '../lib/serialSave.js';
 import { cleanWindowTitle } from '../lib/windowTitle.js';
 // Side-effect import: initialises window.Echo for realtime sync.
 import '../../echo.js';
+import { PENDING_DISPLAY, PRIMARY_DISPLAY, belongsToDisplay, currentDisplay } from './displayModeStore.js';
 import { VIEWPORT_MARGIN, centerWindows, clampInside as clampInsideAt, clampPosition as clampPositionAt } from './windowGeometry.js';
 
 const STORAGE_KEY = 'workspace.windows.v1';
@@ -82,9 +83,15 @@ function fullscreenRect() {
     return { x: 0, y: 0, width: vw, height: vh };
 }
 
+// In extend mode each desktop keeps its own anti-flash cache, so a tab never boots showing another desktop's windows.
+function cacheKey(base, display = get(currentDisplay)) {
+    return display ? `${base}:${display}` : base;
+}
+
 function loadPersisted() {
+    if (get(currentDisplay) === PENDING_DISPLAY) return [];
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(cacheKey(STORAGE_KEY));
         return raw ? JSON.parse(raw) : [];
     } catch (e) {
         warn('windowStore', 'corrupt window localStorage cache, discarded', e);
@@ -94,7 +101,7 @@ function loadPersisted() {
 
 function loadPersistedSpaceId() {
     try {
-        const raw = localStorage.getItem(STORAGE_SPACE_KEY);
+        const raw = localStorage.getItem(cacheKey(STORAGE_SPACE_KEY));
         return raw ? JSON.parse(raw) : null;
     } catch (e) {
         warn('windowStore', 'corrupt active-space localStorage cache, discarded', e);
@@ -123,12 +130,16 @@ function normalizeChrome(chrome) {
 }
 
 // Re-clamp on load: the layout may come from a larger screen.
-const initial = loadPersisted().map((w) => fitToViewport(w)).map((w) => ({
-    ...w,
-    parentWindowId: w.parentWindowId ?? null,
-    args: restoredWindowArgs(w.args),
-    chrome: normalizeChrome(w.chrome),
-}));
+function loadCachedWindows() {
+    return loadPersisted().map((w) => fitToViewport(w)).map((w) => ({
+        ...w,
+        parentWindowId: w.parentWindowId ?? null,
+        args: restoredWindowArgs(w.args),
+        chrome: normalizeChrome(w.chrome),
+    }));
+}
+
+const initial = loadCachedWindows();
 
 let nextZ = 0;
 
@@ -152,26 +163,38 @@ function setSpaceTransition(kind) {
 }
 
 windows.subscribe((list) => {
+    if (get(currentDisplay) === PENDING_DISPLAY) return;
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+        localStorage.setItem(cacheKey(STORAGE_KEY), JSON.stringify(list));
     } catch {
         // localStorage unavailable (private mode) — layout just won't persist.
     }
 });
 
 activeSpaceId.subscribe((id) => {
+    if (get(currentDisplay) === PENDING_DISPLAY) return;
     try {
-        localStorage.setItem(STORAGE_SPACE_KEY, JSON.stringify(id ?? null));
+        localStorage.setItem(cacheKey(STORAGE_SPACE_KEY), JSON.stringify(id ?? null));
     } catch {
         // localStorage unavailable — ignore.
     }
 });
 
+// The active full-screen space of this tab's desktop; `activeSpace` alone is the primary desktop's (layouts saved before displays existed).
+function activeSpaceFor(data, display) {
+    if (display === null) return data.activeSpace ?? null;
+    if (data.activeSpaces && typeof data.activeSpaces === 'object') return data.activeSpaces[display] ?? null;
+
+    return display === PRIMARY_DISPLAY ? data.activeSpace ?? null : null;
+}
+
 export function applyServerState(data) {
     if (!Array.isArray(data.windows)) return;
+    const display = get(currentDisplay);
+    if (display === PENDING_DISPLAY) return;
     // Soft migration: layouts saved before windowUid existed get an id once, and `healed` writes it back so tabs don't diverge.
     let healed = false;
-    const hydrated = data.windows.map((w) => fitToViewport({
+    const hydrated = data.windows.filter((w) => belongsToDisplay(w, display)).map((w) => fitToViewport({
         id: w.windowUid ?? (() => { healed = true; return randomId(); })(),
         pluginSlug: w.pluginSlug,
         title: w.title ?? '',
@@ -187,10 +210,11 @@ export function applyServerState(data) {
         mode: w.mode ?? 'normal',
         restore: w.restore ?? null,
         chrome: normalizeChrome(w.chrome),
+        display: w.display ?? null,
     }));
     recomputeCounters(hydrated);
     windows.set(hydrated);
-    activeSpaceId.set(validSpaceId(hydrated, data.activeSpace ?? null));
+    activeSpaceId.set(validSpaceId(hydrated, activeSpaceFor(data, display)));
     if (healed) saveWindowLayout();
 }
 
@@ -204,10 +228,31 @@ export function setGestureActive(active) {
 }
 
 // The server is the final source of truth; localStorage is only an anti-flash cache.
-fetch(API_URL)
-    .then((r) => r.json())
-    .then((data) => applyServerState(data))
-    .catch(swallow('windowStore', 'failed to load window-layout — using localStorage cache'));
+function loadServerState() {
+    return fetch(API_URL)
+        .then((r) => r.json())
+        .then((data) => applyServerState(data))
+        .catch(swallow('windowStore', 'failed to load window-layout — using localStorage cache'));
+}
+
+loadServerState();
+
+// Switching mirror/extend or settling which desktop this tab is swaps the whole window set, so reload it for the new desktop.
+let lastDisplay = get(currentDisplay);
+currentDisplay.subscribe((display) => {
+    if (display === lastDisplay) return;
+    lastDisplay = display;
+    if (display === PENDING_DISPLAY) {
+        windows.set([]);
+        activeSpaceId.set(null);
+        return;
+    }
+    const cached = loadCachedWindows();
+    recomputeCounters(cached);
+    windows.set(cached);
+    activeSpaceId.set(validSpaceId(cached, loadPersistedSpaceId()));
+    loadServerState();
+});
 
 // Public channel on purpose (single-user, no auth); the sender ignores its own echo via originId.
 if (typeof window !== 'undefined' && typeof window.Echo !== 'undefined') {
@@ -238,15 +283,20 @@ export function buildWindowLayoutPayload() {
             mode: w.mode ?? 'normal',
             restore: w.restore ?? null,
             chrome: w.chrome ?? null,
+            display: w.display ?? null,
         })),
         // Active space windowUid (null = desktop), so reload restores the same full-screen view.
         activeSpace: get(activeSpaceId),
+        // Extend mode: the server replaces only this desktop's windows and keeps the other tabs'.
+        display: get(currentDisplay),
         viewport: (({ w, h }) => ({ width: w, height: h }))(viewportSize()),
         originId: clientId,
     };
 }
 
 export const saveWindowLayout = createSerialSaver(async () => {
+    // A tab still settling its desktop holds no windows of its own, so it has nothing to commit.
+    if (get(currentDisplay) === PENDING_DISPLAY) return;
     try {
         await fetch(API_URL, {
             method: 'PUT',
@@ -262,6 +312,7 @@ export const saveWindowLayout = createSerialSaver(async () => {
 // keepalive lets the final flush survive page unload, which a plain fetch does not.
 if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', () => {
+        if (get(currentDisplay) === PENDING_DISPLAY) return;
         try {
             fetch(API_URL, {
                 method: 'PUT',
@@ -362,6 +413,7 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
                 mode: 'normal',
                 restore: null,
                 chrome: normalizeChrome(null),
+                display: get(currentDisplay),
             },
         ];
     });

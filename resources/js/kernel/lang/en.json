@@ -202,6 +202,7 @@
     "desktop.exitFullscreen": "Exit full screen",
     "desktop.exitFullscreenFailed": "Could not exit full screen.",
     "desktop.fullscreenDenied": "The browser refused to enter full screen.",
+    "display.tabTitle": "{base} · Desktop {n}",
     "desktop.widgetLoadFailed": "Widget failed to load: {message}",
     "desktop.pluginNotFound": "Plugin \"{slug}\" was not found in plugins/",
     "desktop.widgetNotFound": "Widget \"{slug}\" was not found in widgets/",

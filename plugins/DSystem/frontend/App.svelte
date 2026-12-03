@@ -12,8 +12,10 @@
     import RefreshCw from '@lucide/svelte/icons/refresh-cw';
     import Activity from '@lucide/svelte/icons/activity';
     import Network from '@lucide/svelte/icons/network';
+    import Monitor from '@lucide/svelte/icons/monitor';
     import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PageHeader, SectionTitle, createNavHistory } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
+    import { currentDisplay, displayMode, setDisplayMode } from '@dlabsos/kernel/desktop/displayModeStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
     import McpPanel from './components/McpPanel.svelte';
@@ -34,6 +36,7 @@
         { key: 'widget', labelKey: 'nav.widget', icon: LayoutGrid },
         { key: 'plugin', labelKey: 'nav.plugin', icon: Puzzle },
         { key: 'appearance', labelKey: 'nav.appearance', icon: Palette },
+        { key: 'displays', labelKey: 'nav.displays', icon: Monitor },
         { key: 'daemons', labelKey: 'nav.daemons', icon: Activity },
         { key: 'p2p', labelKey: 'nav.p2p', icon: Network },
         { key: 'mcp', labelKey: 'nav.mcp', icon: Plug },
@@ -279,6 +282,31 @@
                     </button>
                 {/each}
             </div>
+        {:else if active === 'displays'}
+            <SectionTitle text={$t('displays.heading')} />
+            <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
+                {$t('displays.description')}
+            </p>
+            <div class="dsys-skins">
+                {#each ['mirror', 'extend'] as mode (mode)}
+                    <button
+                        class="dsys-skin"
+                        class:is-active={$displayMode === mode}
+                        on:click={() => setDisplayMode(mode)}
+                    >
+                        <span class="dsys-skin-body">
+                            <span class="dsys-skin-name">{$t(`displays.${mode}`)}</span>
+                            <span class="dsys-skin-desc">{$t(`displays.${mode}Description`)}</span>
+                        </span>
+                        {#if $displayMode === mode}<Check size={16} strokeWidth={2.4} class="dsys-skin-check" />{/if}
+                    </button>
+                {/each}
+            </div>
+            {#if $displayMode === 'extend'}
+                <p class="dsys-about-note" style="margin: 0.7rem 0 0;">
+                    {$currentDisplay ? $t('displays.thisTab', { n: $currentDisplay }) : $t('displays.settling')}
+                </p>
+            {/if}
         {:else if active === 'daemons'}
             <DaemonPanel {ctx} />
         {:else if active === 'p2p'}

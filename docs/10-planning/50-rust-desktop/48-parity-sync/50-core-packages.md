@@ -12,7 +12,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** parity clean for `DockIcon.svelte`, `Window.svelte`, `windowMotion.js`, `windowFocus.js`; `node --test resources/js/kernel/desktop/__tests__/windowFocus.test.js`; screenshot: open apps show a dot under their dock icon; full-screen zoom keeps the wallpaper still.
 
 ### K2 Extend mode: each browser tab its own desktop
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `ff491897`: `app/Support/DisplayRegistry.php`, `app/Http/Controllers/Workspace/{DisplayController,DesktopPreferencesController,WindowLayoutController}.php`, `app/Support/WindowLayout.php`; `resources/js/kernel/desktop/{displayModeStore,windowStore}.js`, `plugins/DSystem/frontend/App.svelte`, catalogs, `docs/00-reference/50-workspace/00-desktop-kernel.md`.
 - **Rust target:** `crates/dlabs-http` workspace handlers (display registry per tab id, window layout keyed by display), kernel files above.
 - **Tests to port:** the display and window-layout feature tests touched by `ff491897`.
