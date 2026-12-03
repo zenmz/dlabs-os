@@ -101,7 +101,7 @@ Rules:
 
 ## Library dependencies
 
-Wrapped and themed to tokens: `bits-ui`, `svelte-sonner`, `codemirror` 6 (+lint, autocomplete), `@tiptap/*`, `embla-carousel-svelte`, `@tanstack/svelte-virtual`, `svelte-dnd-action`, `apexcharts`, `mermaid` + `@dbml/parse` + `dompurify`, `plyr`, `viewerjs`, `docx-preview` + `xlsx`. Override library looks to `--dlabsos-*`; never let defaults leak. Heavy libraries used by only some screens load via `import()` inside the component (guard: `design-system-audit.test.js`).
+Wrapped and themed to tokens: `bits-ui`, `svelte-sonner`, `codemirror` 6 (+lint, autocomplete), `@tiptap/*` (+ `yjs`, `y-protocols`, `@tiptap/y-tiptap` for realtime co-editing), `embla-carousel-svelte`, `@tanstack/svelte-virtual`, `svelte-dnd-action`, `apexcharts`, `mermaid` + `@dbml/parse` + `dompurify`, `plyr`, `viewerjs`, `docx-preview` + `xlsx`. Override library looks to `--dlabsos-*`; never let defaults leak. Heavy libraries used by only some screens load via `import()` inside the component (guard: `design-system-audit.test.js`).
 
 ## Sidebar width
 

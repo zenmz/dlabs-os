@@ -4,6 +4,9 @@
 @layer theme, base, dlabsos-base, components, dlabsos.components, utilities;
 
 @import 'tailwindcss';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+@import '@fontsource/jetbrains-mono/600.css';
 
 @source '../**/*.js';
 /* Packages live outside resources/; without these two lines utility classes used only by packages vanish from the bundle with no build error. */

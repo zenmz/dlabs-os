@@ -48,7 +48,7 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** port the test; `cargo test -p dlabs-http`.
 
 ### K8 Frontend dependencies: Yjs, Tiptap collaboration, bundled JetBrains Mono
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `b201c373`, `d1ed5589` (`package.json` Yjs, `y-protocols`, Tiptap collaboration extensions pinned to the locked Tiptap version), `ff6dc53e` (`@fontsource/jetbrains-mono`, `vite.config.js`, no font CDN).
 - **Rust target:** `package.json`, `pnpm-lock.yaml` (pnpm here, not npm), `vite.config.js`.
 - **Verify:** `pnpm install`, `pnpm build` (no network font request in the built CSS), `pnpm test:js`.
