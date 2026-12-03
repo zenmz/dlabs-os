@@ -7,7 +7,7 @@ Upstream: `plugins/DNote` remote `upstream` (`git.dlabs.id/dlabs-os/DNote`, push
 Package build: `CARGO_TARGET_DIR=target/wasm-dnote cargo build --release --target wasm32-wasip2 --manifest-path plugins/DNote/Cargo.toml`, copy the `.wasm` to `plugins/DNote/server/backend.wasm`, remove the target dir. Frontend: `node scripts/build-package-frontend.mjs plugins/DNote`. Split `src/lib.rs` (973 lines) into modules (`pages.rs`, `teamspaces.rs`, `sync.rs`, `assets.rs`) in DN1 instead of growing it.
 
 ### DN0 The page title reads as a heading
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `9f7e178`: `frontend/components/PageView.svelte`.
 - **Change:** port the title hunk only (the file converges in DN4).
 - **Verify:** screenshot: the title is a plain heading, not a glass input.
