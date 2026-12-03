@@ -43,6 +43,7 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         db: true,
         kv: true,
         core: true,
+        p2p: true,
         ..Default::default()
     };
     perms.settings.insert("*".to_string());
@@ -508,4 +509,114 @@ async fn templates_bundles_and_returned_scans_are_real_artifacts() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn test_ds1_member_display_name_from_settings_store() {
+    let (app, _temp_dir, manager) = setup_app().await;
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dspec/projects")
+                .header("content-type", "application/json")
+                .header("x-dlabsos-request", "true")
+                .body(Body::from(
+                    json!({
+                        "name": "DS1 Project",
+                        "creator": "ep-self-1",
+                        "repo_fingerprint": "fp-ds1"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let created: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let project_uid = created["project"]["project_uid"].as_str().unwrap().to_string();
+
+    for (member, role) in [("ep-self-1", "steward"), ("peer-002", "editor")] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/plugins/dspec/projects/{project_uid}/members"))
+                    .header("content-type", "application/json")
+                    .header("x-dlabsos-request", "true")
+                    .body(Body::from(json!({ "member": member, "role": role }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    manager
+        .services()
+        .settings
+        .write()
+        .await
+        .insert("user_display_name".into(), "\"Dhuta\"".into());
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/plugins/dspec/projects/{project_uid}/members"))
+                .header("x-dlabsos-request", "true")
+                .header("x-dspec-actor", "ep-self-1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["contacts_available"], json!(false));
+    let me = body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["endpoint"] == "ep-self-1")
+        .unwrap();
+    assert_eq!(me["is_self"], json!(true));
+    assert_eq!(me["local_name"], json!("Dhuta"));
+    assert_eq!(me["name"], json!("Dhuta"));
+
+    manager
+        .services()
+        .settings
+        .write()
+        .await
+        .remove("user_display_name");
+    let resp2 = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/plugins/dspec/projects/{project_uid}/members"))
+                .header("x-dlabsos-request", "true")
+                .header("x-dspec-actor", "ep-self-1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2: Value =
+        serde_json::from_slice(&resp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let me2 = body2["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["endpoint"] == "ep-self-1")
+        .unwrap();
+    assert!(me2["name"].is_null());
 }

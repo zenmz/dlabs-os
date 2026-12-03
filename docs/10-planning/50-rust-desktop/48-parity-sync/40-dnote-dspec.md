@@ -49,7 +49,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dnote cargo build --release --targe
 Upstream: `plugins/DSpec` remote `origin`, ref `origin/main` (`0763e5f`). Last ported: `2c7b48c`. Routes: at parity (101 upstream, 102 Rust; `POST /projects/{project}/returned-files` is Rust-only and documented in S6.x). Frontend: `components/ChartsEditorDialog.svelte` and `frontend/lang/{en,id}.json` differ.
 
 ### DS1 Local display name read from the settings store
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `cdf697b`: members code reads the local display name from the settings store instead of `.env`/config.
 - **Rust target:** `plugins/DSpec/src/` members code; the Rust host's display-name source (the same one DChat and DProject use for "who am I").
 - **Tests to port:** the changed members test.
