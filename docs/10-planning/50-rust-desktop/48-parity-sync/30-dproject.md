@@ -58,7 +58,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** DProject and DCode tests; live: a dependency added in DProject appears in DCode's workflow board and back.
 
 ### DP7 UI: themed dropdowns, PIC row, spacing, Gantt, search and assistant placement
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `8c6cf66` (every dropdown is the themed `Combobox` with search on long lists; 20 dialog/detail/inspector files), `9f90633` (`dialogs/PicPicker.svelte`), `801e061` (spacing), `4ef74cf` (`detail/plan/PlanGantt.svelte`), `c22313e` (`Agent/AssistantScope.php`, `Mcp/Tools/{ListProjects,ListTasks}Tool.php`, `hub/HomeScreen.svelte` and the shells; `AssistantPanelTest`).
 - **Depends on:** K4 (themed `Combobox` in the kernel).
 - **Rust target:** frontend files; `src/mcp.rs` and the assistant scope for `c22313e`.
@@ -66,7 +66,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** parity clean for the files; screenshots of Task fields dropdown, Gantt in a short project, PIC picker.
 
 ### DP8 Frontend, catalogs, manifest and docs convergence
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DP0-DP7.
 - **Change:** copy every remaining differing file under `frontend/` (68 files differ today, `dist/` excluded) and the catalogs; reconcile `manifest.json` user-visible keys; move upstream README knowledge (`481afc0`, `8972c38`, `369d9ba`, `a704497`, `1cab85e`: testing findings, sharing answers, "restart the sync listener" which in Rust means nothing to restart; say so) into `plugins/DProject/docs/`.
 - **Verify:** `pnpm parity --package DProject` exits 0; DProject Rust and JS tests; `pnpm build`.
