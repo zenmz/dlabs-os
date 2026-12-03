@@ -43,6 +43,7 @@ async fn setup_app_with_agent(agent_base_url: Option<String>) -> (axum::Router, 
         cache,
         Arc::new(services),
     ));
+    manager.register_dispatcher().await;
 
     // Shared permissions for guest packages
     let mut perms = PackagePermissions {
@@ -1100,34 +1101,34 @@ async fn test_dproject_dp0_local_routes_sqlite() {
     assert!(!wl["weeks"].as_array().unwrap().is_empty());
 }
 
+async fn call(
+    app: axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-dlabsos-request", "true");
+    let body = if let Some(b) = body {
+        req = req.header("content-type", "application/json");
+        Body::from(b.to_string())
+    } else {
+        Body::empty()
+    };
+    let resp = app.oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = resp.status().as_u16();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let val = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        json!({ "_raw": String::from_utf8_lossy(&bytes).to_string() })
+    });
+    (status, val)
+}
+
 #[tokio::test]
 async fn test_dproject_dp1_sharing_doc_sync_and_unjoined_guard_sqlite() {
     let (app, _tmp, manager) = setup_app().await;
-
-    async fn call(
-        app: axum::Router,
-        method: &str,
-        uri: &str,
-        body: Option<Value>,
-    ) -> (u16, Value) {
-        let mut req = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header("x-dlabsos-request", "true");
-        let body = if let Some(b) = body {
-            req = req.header("content-type", "application/json");
-            Body::from(b.to_string())
-        } else {
-            Body::empty()
-        };
-        let resp = app.oneshot(req.body(body).unwrap()).await.unwrap();
-        let status = resp.status().as_u16();
-        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-        let val = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-            json!({ "_raw": String::from_utf8_lossy(&bytes).to_string() })
-        });
-        (status, val)
-    }
 
     let project_uid = "11111111-1111-4111-8111-111111111111";
     let invite_frame = json!({
@@ -1353,4 +1354,202 @@ async fn test_dproject_dp1_sharing_doc_sync_and_unjoined_guard_sqlite() {
     .await;
     assert_eq!(s, 502, "declined={declined}");
     assert_eq!(declined["key"], "dproject::errors.share_failed");
+}
+
+#[tokio::test]
+async fn test_dp6_dependencies_mirror_between_dproject_and_dcode_sqlite() {
+    let (app, temp, _manager) = setup_app().await;
+    let repo = temp.path().join("dp6-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo_path = repo.to_string_lossy().to_string();
+
+    // 1. Create project linked to repo, module, and 4 tasks (A, B, C, Unpushed)
+    let (s, proj) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dproject/projects",
+        Some(json!({ "name": "DP6 Project", "repo_path": repo_path })),
+    )
+    .await;
+    assert_eq!(s, 201, "create proj={proj}");
+    let pid = proj["id"].as_i64().unwrap();
+
+    let (s, module) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{pid}/modules"),
+        Some(json!({ "name": "Core" })),
+    )
+    .await;
+    assert_eq!(s, 201);
+    let mid = module["id"].as_i64().unwrap();
+
+    let mut dp_ids = Vec::new();
+    for title in ["Task A", "Task B", "Task C", "Unpushed"] {
+        let (s, t) = call(
+            app.clone(),
+            "POST",
+            &format!("/api/plugins/dproject/modules/{mid}/tasks"),
+            Some(json!({ "title": title })),
+        )
+        .await;
+        assert_eq!(s, 201, "create task={t}");
+        dp_ids.push(t["id"].as_i64().unwrap());
+    }
+    let (a_dp, b_dp, c_dp, u_dp) = (dp_ids[0], dp_ids[1], dp_ids[2], dp_ids[3]);
+
+    // 2. Push A, B, C to DCode via push-to-code (verifying uid-based idempotency)
+    let mut dc_ids = Vec::new();
+    for &dp_id in &[a_dp, b_dp, c_dp] {
+        let (s, pushed) = call(
+            app.clone(),
+            "POST",
+            &format!("/api/plugins/dproject/projects/{pid}/tasks/{dp_id}/push-to-code"),
+            None,
+        )
+        .await;
+        assert_eq!(s, 200, "push={pushed}");
+        assert_eq!(pushed["created"], true);
+        dc_ids.push(pushed["id"].as_i64().unwrap());
+    }
+    let (a_dc, b_dc, c_dc) = (dc_ids[0], dc_ids[1], dc_ids[2]);
+
+    let (s, repushed) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{pid}/tasks/{a_dp}/push-to-code"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert_eq!(repushed["created"], false);
+    assert_eq!(repushed["id"].as_i64(), Some(a_dc));
+
+    // Also create a DCode-local task and link B -> [Local] so we verify DCode-local edges survive DProject removals.
+    let (s, open_res) = call(
+        app.clone(),
+        "POST",
+        &format!("/api/plugins/dproject/projects/{pid}/sharing/open-in-code"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "open={open_res}");
+    let dc_proj_id = open_res["project_id"].as_i64().unwrap();
+    let (s, local_dc) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dcode/tasks",
+        Some(json!({ "project_id": dc_proj_id, "title": "Local Code Task" })),
+    )
+    .await;
+    assert_eq!(s, 201, "local_dc={local_dc}");
+    let local_dc_id = local_dc["task"]["id"].as_i64().unwrap();
+
+    let (s, _) = call(
+        app.clone(),
+        "PUT",
+        &format!("/api/plugins/dcode/tasks/{b_dc}/dependencies"),
+        Some(json!({ "depends_on": [local_dc_id] })),
+    )
+    .await;
+    assert_eq!(s, 200);
+
+    // 3. DProject adds B -> [A, Unpushed]; DCode should gain A (keeping Local) and skip Unpushed.
+    let (s, _) = call(
+        app.clone(),
+        "PUT",
+        &format!("/api/plugins/dproject/tasks/{b_dp}/dependencies"),
+        Some(json!({ "ids": [a_dp, u_dp] })),
+    )
+    .await;
+    assert_eq!(s, 200);
+
+    let (s, dc_list) = call(
+        app.clone(),
+        "GET",
+        &format!("/api/plugins/dcode/tasks?project_id={dc_proj_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200);
+    let dc_b = dc_list["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"].as_i64() == Some(b_dc))
+        .unwrap();
+    let mut b_dc_deps: Vec<i64> = dc_b["depends_on"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_i64())
+        .collect();
+    b_dc_deps.sort();
+    let mut expected_dc = vec![a_dc, local_dc_id];
+    expected_dc.sort();
+    assert_eq!(b_dc_deps, expected_dc);
+
+    // 4. DProject clears B -> []; DCode should remove A but preserve Local.
+    let (s, _) = call(
+        app.clone(),
+        "PUT",
+        &format!("/api/plugins/dproject/tasks/{b_dp}/dependencies"),
+        Some(json!({ "ids": [] })),
+    )
+    .await;
+    assert_eq!(s, 200);
+
+    let (s, dc_list_after) = call(
+        app.clone(),
+        "GET",
+        &format!("/api/plugins/dcode/tasks?project_id={dc_proj_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200);
+    let dc_b_after = dc_list_after["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"].as_i64() == Some(b_dc))
+        .unwrap();
+    let b_dc_deps_after: Vec<i64> = dc_b_after["depends_on"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_i64())
+        .collect();
+    assert_eq!(b_dc_deps_after, vec![local_dc_id]);
+
+    // 5. DCode links C -> [B]; DProject C must receive B.
+    let (s, _) = call(
+        app.clone(),
+        "PUT",
+        &format!("/api/plugins/dcode/tasks/{c_dc}/dependencies"),
+        Some(json!({ "depends_on": [b_dc] })),
+    )
+    .await;
+    assert_eq!(s, 200);
+
+    let (s, dp_list) = call(
+        app.clone(),
+        "GET",
+        &format!("/api/plugins/dproject/projects/{pid}/tasks"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200);
+    let dp_c = dp_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"].as_i64() == Some(c_dp))
+        .unwrap();
+    let dp_c_deps: Vec<i64> = dp_c["depends_on"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["id"].as_i64())
+        .collect();
+    assert_eq!(dp_c_deps, vec![b_dp]);
 }

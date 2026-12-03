@@ -51,7 +51,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dproject cargo build --release --ta
 - **Verify:** parity clean; DProject tests; accepting an invitation shows the syncing screen, then the filled project.
 
 ### DP6 Task dependencies mirror to and from DCode; "Push to DCode"
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DC4 (the DCode half and the core tracker contract).
 - **Upstream:** `2dbdb28`: `Support/{CodeDependencies,Tracker,DocSync}.php`, `TaskController`; `d6994a3`, `ffbfa74`: push button and messages name DCode (`dialogs/pushTaskToCode.js`, catalogs).
 - **Tests to port:** `CodeDependenciesTest`, the changed cases of `PlantWorkTest`, `TrackerStatusTest`.
