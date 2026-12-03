@@ -275,3 +275,51 @@ async fn display_heartbeat_assigns_desktops_only_in_extend_mode() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn window_layout_save_succeeds_even_with_dead_broadcaster_subscriber() {
+    let temp = tempfile::tempdir().unwrap();
+    let pool = dlabs_db::DbPool::connect(&temp.path().join("core.sqlite"))
+        .await
+        .unwrap();
+    dlabs_db::migrate(&pool).await.unwrap();
+
+    let rt_state = dlabs_realtime::RealtimeState::new(dlabs_realtime::RealtimeConfig::default());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    drop(rx); // simulate disconnected/failed subscriber
+    rt_state.sessions.write().await.insert(
+        "dead-sock".to_string(),
+        dlabs_realtime::state::SocketSession {
+            socket_id: "dead-sock".to_string(),
+            sender: tx,
+            channels: Default::default(),
+        },
+    );
+    rt_state.subscribe_channel("dead-sock", "window-layout").await;
+
+    let state = dlabs_http::AppState::new()
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_db_pool(pool.clone())
+        .with_broadcaster(std::sync::Arc::new(dlabs_realtime::Broadcaster::new(rt_state)));
+    let app = dlabs_http::create_app(state.clone());
+
+    let (status, _) = send_json(
+        &app,
+        "PUT",
+        "/api/window-layout",
+        Some(json!({ "windows": [sample_window("win-1", None)] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, layout) = send_json(&app, "GET", "/api/window-layout", None).await;
+    assert_eq!(layout["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(layout["windows"][0]["windowUid"], "win-1");
+
+    // Removing an uninstalled plugin's windows also persists and survives dead subscribers.
+    assert!(
+        dlabs_http::preferences::remove_window_layout_entries(&state, &pool, "DNote").await
+    );
+    let (_, after_remove) = send_json(&app, "GET", "/api/window-layout", None).await;
+    assert_eq!(after_remove["windows"].as_array().unwrap().len(), 0);
+}

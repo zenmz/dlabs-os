@@ -41,3 +41,19 @@ test('p2p client: app-scoped listeners receive their decoded events', () => {
     assert.deepEqual(got.feed.payload, { n: 1 });
     assert.equal(got.fork.seq, 2);
 });
+
+test('p2p client: a failing listener does not stop subsequent listeners', () => {
+    let secondCalled = false;
+    const off1 = p2p.mailbox('dchat').on(() => {
+        throw new Error('listener boom');
+    });
+    const off2 = p2p.mailbox('dchat').on(() => {
+        secondCalled = true;
+    });
+
+    stream.emit({ type: 'mailbox', app: 'dchat', msg_type: 'text', id: 'm3', payload: '{}' });
+    off1();
+    off2();
+
+    assert.equal(secondCalled, true);
+});

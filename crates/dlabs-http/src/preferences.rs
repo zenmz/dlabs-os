@@ -502,6 +502,39 @@ pub async fn show_window_layout(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(layout)).into_response()
 }
 
+/// Drops every window belonging to `slug` from `window_layout` and broadcasts the change; returns
+/// `true` when at least one window was removed (upstream `WindowLayout::remove`).
+pub async fn remove_window_layout_entries(state: &AppState, pool: &DbPool, slug: &str) -> bool {
+    let Some(mut layout) = get_setting_json::<Value>(pool, "window_layout").await else {
+        return false;
+    };
+    let Some(windows) = layout.get("windows").and_then(Value::as_array) else {
+        return false;
+    };
+
+    let total = windows.len();
+    let kept: Vec<Value> = windows
+        .iter()
+        .filter(|w| w.get("pluginSlug").and_then(Value::as_str) != Some(slug))
+        .cloned()
+        .collect();
+    if kept.len() == total {
+        return false;
+    }
+
+    if let Some(obj) = layout.as_object_mut() {
+        obj.insert("windows".to_string(), Value::Array(kept));
+    }
+    if state.set_setting(pool, "window_layout", &layout).await.is_err() {
+        return false;
+    }
+
+    state
+        .broadcast("window-layout", "window-layout.updated", &layout)
+        .await;
+    true
+}
+
 pub async fn update_window_layout(
     State(state): State<AppState>,
     Json(mut payload): Json<Value>,

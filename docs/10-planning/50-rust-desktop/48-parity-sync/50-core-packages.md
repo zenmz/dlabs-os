@@ -37,12 +37,12 @@ Frontend recipe per file: `git -C ../core-ori/core diff 6328ae0 6930ad55 -- <fil
 - **Verify:** `node --test resources/js/kernel/lib/__tests__/i18n.test.js`; `pnpm parity --all` shows no catalog difference outside allowlisted Rust-only keys; switching to Indonesian relabels an open DChat window without reload.
 
 ### K6 P2P client: one failing listener does not stop the others
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `64acd534`: `resources/js/kernel/p2p/client.js`.
 - **Verify:** apply clean; `pnpm test:js`.
 
 ### K7 Window layout save survives a failed broadcast
-- **Status:** todo
+- **Status:** done
 - **Upstream:** `b387d805`: `WindowLayoutController`, `WindowLayout`, `tests/Feature/Workspace/WindowLayoutBroadcastTest.php`.
 - **Rust target:** the window-layout handler in `crates/dlabs-http` and its realtime broadcast (`crates/dlabs-realtime`).
 - **Verify:** port the test; `cargo test -p dlabs-http`.

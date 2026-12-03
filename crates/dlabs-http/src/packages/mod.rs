@@ -543,11 +543,13 @@ pub async fn uninstall_package(
             }
             publish_plugin_changed(&state, &report.slug, "uninstalled").await;
             state.package_refresh.notify_one();
-            // A widget's saved grid entries die with it, like `WidgetLayout::remove` in `widget:uninstall`.
-            if report.package_type == "widget"
-                && let Some(pool) = state.pool().await.as_ref()
-            {
-                crate::preferences::remove_widget_layout_entries(pool, &report.slug).await;
+            // A widget's or plugin's saved layout entries die with it on uninstall.
+            if let Some(pool) = state.pool().await.as_ref() {
+                if report.package_type == "widget" {
+                    crate::preferences::remove_widget_layout_entries(pool, &report.slug).await;
+                } else if report.package_type == "plugin" {
+                    crate::preferences::remove_window_layout_entries(&state, pool, &report.slug).await;
+                }
             }
             (
                 StatusCode::OK,
