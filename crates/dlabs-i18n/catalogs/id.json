@@ -101,6 +101,7 @@
   "dnote::errors.teamspace_not_found": "Teamspace sudah tidak ada.",
   "dnote::errors.teamspace_not_member": "Anda bukan anggota aktif teamspace ini.",
   "dnote::errors.teamspace_owner_only": "Hanya pemilik teamspace yang bisa melakukan ini.",
+  "dnote::errors.ystate_private": "Hanya halaman teamspace yang diedit bersama; halaman ini pribadi.",
   "dproject::agent.create_task": "Membuat task di modul project DProject di node ini (khusus pemilik; project bersama mendapat usulan).",
   "dproject::agent.label": "Project",
   "dproject::agent.member_activity": "Pekerjaan satu orang di project bersama: task-nya, perubahan status, dan jam dalam rentang tanggal.",

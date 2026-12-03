@@ -69,11 +69,12 @@ async fn setup_dnote_app_full() -> (axum::Router, std::sync::Arc<dlabs_plugin_ho
     let m1 = include_str!("../../../plugins/DNote/server/migrations/0001_baseline.sql");
     let m2 = include_str!("../../../plugins/DNote/server/migrations/0002_teamspaces.sql");
     let m3 = include_str!("../../../plugins/DNote/server/migrations/0003_page_teamspace_columns.sql");
+    let m4 = include_str!("../../../plugins/DNote/server/migrations/0004_page_ystates.sql");
     let package_opt = manager.get_package("dnote").await;
     if let Some(pkg) = package_opt
         && let Some(pool) = &pkg.db_pool
     {
-        for sql in [m1, m2, m3] {
+        for sql in [m1, m2, m3, m4] {
             sqlx::raw_sql(sql)
                 .execute(pool)
                 .await
@@ -929,4 +930,90 @@ async fn test_dn3_pinned_blobs_extension_sqlite() {
         .expect("dnote pinned-blobs.list extension");
     let pins_val: Value = serde_json::from_str(&pins_raw).unwrap();
     assert_eq!(pins_val["blobs"], json!([blob_id]));
+}
+
+#[tokio::test]
+async fn test_dn2_ystates_sqlite_and_private_refusal() {
+    let (app, manager, _temp) = setup_dnote_app_full().await;
+
+    // 1. Private page rejects ystate with 422 dnote::errors.ystate_private
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dnote/pages")
+                .method("POST")
+                .header("host", "localhost")
+                .header("sec-fetch-site", "same-origin")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "title": "Private Page" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let priv_created: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let priv_id = priv_created["page"]["id"].as_i64().unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/plugins/dnote/pages/{priv_id}"))
+                .method("PUT")
+                .header("host", "localhost")
+                .header("sec-fetch-site", "same-origin")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "ystate": "AQID" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let err: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(err["key"], "dnote::errors.ystate_private");
+
+    // 2. Teamspace page returns sorted ystates array from dnote_page_ystates table
+    let pkg = manager.get_package("dnote").await.expect("loaded dnote");
+    let pool = pkg.db_pool.as_ref().expect("dnote db pool");
+    let ep_a = "a".repeat(64);
+    let ep_b = "b".repeat(64);
+    sqlx::query("INSERT INTO dnote_teamspaces (uid, name, creator_endpoint) VALUES ('01JTS000000000000000000002', 'Collab', ?)")
+        .bind(&ep_a)
+        .execute(pool)
+        .await
+        .expect("insert teamspace");
+    sqlx::query("INSERT INTO dnote_pages (uid, teamspace_id, title, content, plain_text, position) VALUES ('01JPG000000000000000000002', 1, 'Collab Page', '{\"type\":\"doc\",\"content\":[]}', '', 1)")
+        .execute(pool)
+        .await
+        .expect("insert teamspace page");
+    sqlx::query("INSERT INTO dnote_page_ystates (page_uid, endpoint_id, state) VALUES ('01JPG000000000000000000002', ?, 'AQID'), ('01JPG000000000000000000002', ?, 'BAUG')")
+        .bind(&ep_a)
+        .bind(&ep_b)
+        .execute(pool)
+        .await
+        .expect("insert ystates");
+
+    // Teamspace page id = 2 (after priv_id = 1)
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dnote/pages/2")
+                .method("GET")
+                .header("host", "localhost")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let shown: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        shown["page"]["ystates"],
+        json!([
+            { "endpoint_id": ep_a, "state": "AQID" },
+            { "endpoint_id": ep_b, "state": "BAUG" },
+        ])
+    );
 }

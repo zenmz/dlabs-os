@@ -101,6 +101,7 @@
   "dnote::errors.teamspace_not_found": "The teamspace no longer exists.",
   "dnote::errors.teamspace_not_member": "You are not an active member of this teamspace.",
   "dnote::errors.teamspace_owner_only": "Only the teamspace owner can do this.",
+  "dnote::errors.ystate_private": "Only teamspace pages are edited together; this page is private.",
   "dproject::agent.create_task": "Create a task in a module of a DProject project on this node (owner only; a shared project gets a proposal instead).",
   "dproject::agent.label": "Projects",
   "dproject::agent.member_activity": "What one person is working on in a shared project: their tasks, status changes and hours in a date range.",

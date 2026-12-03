@@ -22,7 +22,7 @@ Package build: `CARGO_TARGET_DIR=target/wasm-dnote cargo build --release --targe
 - **Verify:** routes present (`pnpm parity --package DNote`); DNote Rust tests; two-node check (Docker harness or two dev profiles): create a teamspace, invite, accept, a page created on A appears on B.
 
 ### DN2 Realtime co-editing with Yjs
-- **Status:** todo
+- **Status:** done
 - **Depends on:** DN1, K8 (Yjs and Tiptap collaboration packages in the core `package.json`).
 - **Upstream:** `ecf6d6c`: migration `2026_11_30_200000_create_dnote_page_ystates_table.php`, `Models/PageYState.php`, `PageController`/`TeamspaceController` Y-state fields, `Support/{PageSync,TeamspaceDoc,TeamspaceSharing}.php` (`storeYState`, `YSTATE_MAX` 8 MiB); frontend `lib/{collab,live,editor,teamspaces}.js` (+ `collab.test.js`, `live.test.js`), `components/PageView.svelte`, `App.svelte`, catalogs.
 - **Rust target:** migration `0004_page_ystates.sql`, `src/sync.rs`; the live channel is the kernel `ctx.p2p.topic(id).subscribe('ephemeral', members)` that `resources/js/kernel/p2p/client.js` already has.
